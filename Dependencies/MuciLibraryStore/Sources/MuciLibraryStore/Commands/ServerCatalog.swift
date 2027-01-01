@@ -238,6 +238,23 @@ extension LibraryStore {
         }
     }
 
+    /// The server's songs without lyrics or a cover that were not looked up
+    /// yet. Of a recording's versions only the one shown counts; what the
+    /// user took away is not missing.
+    public func incompleteServerSongs(_ server: String) throws -> [String] {
+        try pool.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT t.id FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
+                WHERE ml.server_id = ? AND ml.kind = 'remote' AND ml.availability = 'available'
+                  AND NOT EXISTS (SELECT 1 FROM recording_version v WHERE v.track_id = t.id AND v.is_lead = 0)
+                  AND NOT EXISTS (SELECT 1 FROM background_job j WHERE j.kind = ? AND j.target_type = 'track' AND j.target_id = t.id)
+                  AND (NOT EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'track' AND owner_id = t.id AND role = 'artwork')
+                    OR NOT EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'track' AND owner_id = t.id AND role LIKE 'lyrics.%'))
+                ORDER BY t.album_id, t.disc_number, t.track_number, t.id
+                """, arguments: [server, JobKind.enrichTrack.rawValue])
+        }
+    }
+
     /// One cover for every song of `tracks` that still has none.
     public func fillServerArtwork(_ tracks: [String], hash: String, server: String) async throws {
         _ = try await perform { db, context in

@@ -2,7 +2,8 @@
 //  StoreImportEnrichment.swift
 //  kmgccc_player
 //
-//  Completes imported songs: lyrics, cover and details, then what their
+//  Completes songs that came in, from files or from a server: lyrics,
+//  cover and details, then what their
 //  artists and albums lack (design §18). The commit that adds a song queues
 //  its job, so closing the app only postpones the work. The sidebar and the
 //  status window follow the songs of this session; a retry hours later
@@ -110,6 +111,25 @@ public final class StoreImportEnrichment {
         await follow(ids)
         await queueEntities(of: ids)
         wake()
+    }
+
+    /// A server's songs that it has no lyrics or cover for, each looked up
+    /// once and not again with every reading of its list.
+    func serverSongs(_ ids: [String]) async {
+        guard isOnline, !isClosed, !ids.isEmpty else { return }
+        do {
+            try await session.read { _ = try $0.enqueueJobs(ids.map { JobRequest(kind: .enrichTrack, target: .track($0), priority: JobRequest.importPriority) }, unlessRecorded: true) }
+        } catch { return Log.error("[ImportEnrichment] server songs not queued: \(error)", category: .import) }
+        await imported(ids)
+    }
+
+    /// The song being heard goes before the others.
+    func lookUpPlaying(_ id: String) async {
+        guard isOnline, !isClosed else { return }
+        let added: Void? = try? await session.read {
+            _ = try $0.enqueueJobs([JobRequest(kind: .enrichTrack, target: .track(id), priority: JobRequest.userPriority)])
+        }
+        if added != nil { wake() }
     }
 
     /// Looks these songs up at the listener's request.

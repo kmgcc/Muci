@@ -71,7 +71,7 @@ private struct EnrichmentStatusDialogView: View {
 
     var body: some View {
         SettingsTaskDialog(
-            title: "正在补全导入内容",
+            title: "正在补全歌曲信息",
             subtitle: progressSubtitle,
             systemImage: "arrow.down.circle",
             iconColor: themeStore.accentColor,

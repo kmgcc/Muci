@@ -166,6 +166,9 @@ public final class StoreLibrarySession {
         let work = StoreBackgroundWork(session: self, playback: playback, owner: owner, scheduler: scheduler,
                                        looksUpOnline: looksUpOnline)
         work.enrichment.onAlbumOrdering = { [weak uiState] in uiState?.applyAlbumOrderingOutcome($0) }
+        let enrichment = work.enrichment
+        servers?.onIncompleteSongs = { [weak enrichment] ids in Task { await enrichment?.serverSongs(ids) } }
+        servers?.onLyricsNotFound = { [weak enrichment] id in Task { await enrichment?.lookUpPlaying(id) } }
         self.work = work
         track(Task { await work.start(loudnessEnabled: loudnessEnabled) })
     }

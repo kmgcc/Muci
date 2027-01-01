@@ -195,6 +195,25 @@ import Testing
         #expect(Set(try store.missingServerArtwork("NAS").map(\.id)) == ["c1", "c2"])
     }
 
+    @Test func songsLackingLyricsOrACoverAreLookedUpOnce() async throws {
+        let store = try await make([remote("1", "One"), remote("2", "Two"), remote("3", "Three"), remote("4", "Four")])
+        let one = try id(store, "1"), two = try id(store, "2"), three = try id(store, "3"), four = try id(store, "4")
+        #expect(Set(try store.incompleteServerSongs("NAS")) == [one, two, three, four])
+
+        let hash = try store.storeArtwork(data: Data([0xFF, 0xD8, 1]), ext: "jpg")
+        try await store.fillServerArtwork([one, two], hash: hash, server: "NAS")
+        _ = try await store.fillLyrics(one, format: .ttml, text: "<tt/>", source: .network(provider: "NAS", at: 1))
+        #expect(Set(try store.incompleteServerSongs("NAS")) == [two, three, four], "a cover without lyrics is not enough")
+
+        try store.enqueueJobs([JobRequest(kind: .enrichTrack, target: .track(two))])
+        let job = try #require(try store.claimJob([.enrichTrack], generation: "g"))
+        try store.finishJob(job.id, generation: "g")
+        #expect(Set(try store.incompleteServerSongs("NAS")) == [three, four], "nothing found is an answer")
+
+        try await store.linkRecording([three, four], evidence: .user)
+        #expect(try store.incompleteServerSongs("NAS").count == 1, "versions of one recording are one song")
+    }
+
     @Test func anAlbumTakesOneCoverFromItsServer() async throws {
         let store = try await make([remote("1", "One", artwork: "c1"), remote("2", "Two", artwork: "c2"), remote("3", "Three", album: "Other")])
         let wanted = try store.missingServerArtwork("NAS")

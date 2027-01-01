@@ -87,6 +87,10 @@ public final class StoreServerService {
     public private(set) var states: [String: State] = [:]
     @ObservationIgnored var onAnswer: (() -> Void)?
     @ObservationIgnored var onSilence: (() -> Void)?
+    /// Songs that lack lyrics or a cover after their server was asked for its covers.
+    @ObservationIgnored var onIncompleteSongs: (([String]) -> Void)?
+    /// A server's song about to be heard, for which no server has lyrics.
+    @ObservationIgnored var onLyricsNotFound: ((String) -> Void)?
     /// Servers that did not answer are tried again, less and less often.
     @ObservationIgnored private var retrying: [String: (task: Task<Void, Never>, delay: Duration, isWaiting: Bool)] = [:]
     private static let retryDelays: ClosedRange<Duration> = .seconds(60) ... .seconds(15 * 60)
@@ -531,6 +535,9 @@ public final class StoreServerService {
                     self.missingCovers.insert(key)
                 }
             }
+            guard !Task.isCancelled, let self, !self.isStopped,
+                  let incomplete = try? await self.session?.read({ try $0.incompleteServerSongs(id) }), !incomplete.isEmpty else { return }
+            self.onIncompleteSongs?(incomplete)
         }
     }
 
@@ -550,8 +557,12 @@ public final class StoreServerService {
     func findLyrics(for track: String) {
         guard !isStopped, findingLyrics[track] == nil, !askedLyrics.contains(track) else { return }
         findingLyrics[track] = Task { [weak self] in
-            _ = try? await self?.fillLyrics(track)
+            let isFound = try? await self?.fillLyrics(track)
             self?.findingLyrics[track] = nil
+            // Only once the servers have answered; a song that is only here was looked up when it came in.
+            guard isFound == false, !Task.isCancelled, let self, !self.isStopped, self.askedLyrics.contains(track),
+                  (try? await self.session?.read({ try $0.serverItems(of: track).isEmpty })) == false else { return }
+            self.onLyricsNotFound?(track)
         }
     }
 

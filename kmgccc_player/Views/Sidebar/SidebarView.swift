@@ -1569,7 +1569,7 @@ struct SidebarView: View {
             ? Double(progress.completed) / Double(progress.total)
             : nil
         return SidebarTaskProgress(
-            title: "正在补全导入内容",
+            title: "正在补全歌曲信息",
             detail: progress.sidebarText,
             fractionCompleted: fraction,
             state: .running

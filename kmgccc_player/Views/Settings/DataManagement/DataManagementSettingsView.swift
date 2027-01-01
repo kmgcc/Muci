@@ -99,7 +99,7 @@ struct LibraryEnrichmentSettingsSection: View {
                     .buttonStyle(AppPanelButtonStyle())
                     .disabled(completionService?.isClosed != false)
 
-                    Text("在此处批量联网补全所有本地曲库中缺失的歌曲信息、封面和歌词。")
+                    Text("在此处批量联网补全资料库中缺失的歌曲信息、封面和歌词。")
                         .settingsDescriptionStyle()
                 }
             }
