@@ -294,6 +294,8 @@ extension LibraryStore {
                 WHERE artists IS NOT NULL
                 """) {
                 let song = Song(facts: .init(row), artists: row["artists"], isOnServer: row["there"], recording: row["recording_id"])
+                // Having no title is nothing two songs have in common.
+                guard song.facts.title != LibraryText.unknownTitle else { continue }
                 groups[Name(titleSort: row["title_sort"], artists: song.artists), default: []].append(song)
             }
             for songs in groups.values where songs.count > 1 {

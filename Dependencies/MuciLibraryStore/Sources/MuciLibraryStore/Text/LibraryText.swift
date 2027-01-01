@@ -4,6 +4,7 @@ import Foundation
 /// `LibraryTextNormalization` (design §5.3: "现行规则，保留"). Used by new
 /// writes and by the migration's port of v1 grouping, so both agree.
 enum LibraryText {
+    static let unknownTitle = "未知歌曲"
     static let unknownArtist = "未知歌手"
     static let unknownAlbum = "未知专辑"
 

@@ -37,12 +37,19 @@ public struct ServerSong: Sendable, Equatable {
         self.artworkID = artworkID
     }
 
+    private var hasTitle: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     /// The name a downloaded file would have; its ending tells the format.
-    var fileName: String { audio.format.map { "\(title).\($0)" } ?? title }
+    /// A song without a title is shown by it.
+    var fileName: String {
+        let name = hasTitle ? title : LibraryText.unknownTitle
+        return audio.format.map { "\(name).\($0)" } ?? name
+    }
 
     /// What the server read from the file's tags.
     var values: [MetadataField: FieldValue] {
-        var values: [MetadataField: FieldValue] = [.title: .text(title)]
+        var values: [MetadataField: FieldValue] = [:]
+        if hasTitle { values[.title] = .text(title) }
         if !artists.isEmpty { values[.artist] = .text(artists.joined(separator: "、")) }
         if let album { values[.album] = .text(album) }
         if !albumArtists.isEmpty { values[.albumArtist] = .text(albumArtists.joined(separator: "、")) }
