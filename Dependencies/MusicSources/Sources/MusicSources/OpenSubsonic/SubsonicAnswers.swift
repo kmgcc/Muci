@@ -16,6 +16,11 @@ enum Subsonic {
         catch let error as DecodingError { throw SourceError.failed("unreadable answer at " + path(of: error)) }
     }
 
+    /// With or without fractions of a second.
+    static func date(_ text: String) -> Date? {
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text)) ?? (try? Date.ISO8601FormatStyle().parse(text))
+    }
+
     private static func path(of error: DecodingError) -> String {
         let context: DecodingError.Context? = switch error {
         case .keyNotFound(_, let context), .typeMismatch(_, let context), .valueNotFound(_, let context),
@@ -184,6 +189,7 @@ extension Subsonic.Song {
         song.file.channels = channelCount.filled
         song.artworkID = coverArt.filled
         song.isFavorite = starred.filled != nil
+        song.favoriteSince = starred.filled.flatMap(Subsonic.date)
         song.playCount = playCount ?? 0
         song.isrc = isrc?.items ?? []
         song.musicBrainzID = musicBrainzId.filled

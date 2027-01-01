@@ -139,8 +139,8 @@ extension LibraryStore {
                 try db.execute(sql: "DELETE FROM server_download WHERE server_id = ? AND remote_item_id = ?",
                                arguments: [location["server_id"] as String, location["remote_item_id"] as String])
                 guard volumes != nil else { continue }
-                try db.execute(sql: "INSERT OR IGNORE INTO server_removed_item (server_id, remote_item_id) VALUES (?, ?)",
-                               arguments: [location["server_id"] as String, location["remote_item_id"] as String])
+                try db.execute(sql: "INSERT OR IGNORE INTO server_removed_item (server_id, remote_item_id, removed_at) VALUES (?, ?, ?)",
+                               arguments: [location["server_id"] as String, location["remote_item_id"] as String, now])
             } else if let volumes {
                 try ignore(db, volumes, volume: location["volume_uuid"], fileID: location["file_id"], digest: location["partial_digest"],
                            path: location["path"], now: now)

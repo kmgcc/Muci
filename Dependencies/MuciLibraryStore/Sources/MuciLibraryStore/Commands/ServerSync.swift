@@ -176,14 +176,15 @@ extension LibraryStore {
     // MARK: Likes
 
     /// The songs of one recording share one like. Servers hear of it where
-    /// theirs is another.
-    func putLike(_ db: Database, _ track: String, _ state: LikeState, context: inout CommandContext) throws {
+    /// theirs is another. `time`: when the user decided, if not just now.
+    func putLike(_ db: Database, _ track: String, _ state: LikeState, at time: Int64? = nil, context: inout CommandContext) throws {
         let songs = try [track] + (Self.otherVersions(db, of: [track])[track] ?? [])
         let list = EffectiveMetadata.jsonArray(songs)
         for id in try String.fetchAll(db, sql: """
-            INSERT INTO track_stats (track_id, like_state) SELECT value, ?1 FROM json_each(?2) WHERE true
-            ON CONFLICT (track_id) DO UPDATE SET like_state = excluded.like_state WHERE like_state != excluded.like_state RETURNING track_id
-            """, arguments: [state.rawValue, list]) { context.batch.stats.insert(id) }
+            INSERT INTO track_stats (track_id, like_state, like_changed_at) SELECT value, ?1, ?3 FROM json_each(?2) WHERE true
+            ON CONFLICT (track_id) DO UPDATE SET like_state = excluded.like_state, like_changed_at = excluded.like_changed_at
+              WHERE like_state != excluded.like_state RETURNING track_id
+            """, arguments: [state.rawValue, list, time ?? context.now]) { context.batch.stats.insert(id) }
         try db.execute(sql: """
             INSERT INTO server_like (server_id, remote_item_id, wanted)
             SELECT ml.server_id, ml.remote_item_id, ?1 FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id
@@ -218,8 +219,9 @@ extension LibraryStore {
     /// Takes over what changed on the server; what the user changed here and
     /// the server has not heard of stays. A like is only taken away when
     /// `listIsFresh`: a song that left the server is not one the user stopped
-    /// liking. Returns whether such a like was met without it.
-    public func putServerLikes(_ liked: Set<String>, server: String, listIsFresh: Bool) async throws -> Bool {
+    /// liking. `times`: when they were liked, where the server says so.
+    /// Returns whether such a like was met without it.
+    public func putServerLikes(_ liked: Set<String>, at times: [String: Int64] = [:], server: String, listIsFresh: Bool) async throws -> Bool {
         let needsList = Mutex(false)
         _ = try await perform { db, context in
             context.keepsRecords = true
@@ -232,7 +234,7 @@ extension LibraryStore {
                 LEFT JOIN track_stats s ON s.track_id = t.id
                 WHERE ml.server_id = ? AND ml.availability = 'available'
                 """, arguments: [server])
-            var news: [(track: String, state: LikeState)] = []
+            var news: [(track: String, state: LikeState, time: Int64?)] = []
             for row in rows {
                 let item: String = row["item"], isLiked = liked.contains(item), state = LikeState(rawValue: row["state"]) ?? .none
                 let before: Bool? = row["liked"]
@@ -248,10 +250,10 @@ extension LibraryStore {
                             needsList.withLock { $0 = true }
                             continue
                         }
-                        if state == .liked { news.append((row["id"], .none)) }
+                        if state == .liked { news.append((row["id"], .none, nil)) }
                     case (nil, true), (false, true):
                         // The user's dislike is kept here.
-                        if state == .none { news.append((row["id"], .liked)) }
+                        if state == .none { news.append((row["id"], .liked, times[item])) }
                     default: continue
                     }
                 }
@@ -261,7 +263,7 @@ extension LibraryStore {
             }
             // A like among several songs of one recording wins.
             for change in news.sorted(by: { $0.state == .none && $1.state == .liked }) {
-                try self.putLike(db, change.track, change.state, context: &context)
+                try self.putLike(db, change.track, change.state, at: change.time, context: &context)
             }
         }
         return needsList.withLock { $0 }

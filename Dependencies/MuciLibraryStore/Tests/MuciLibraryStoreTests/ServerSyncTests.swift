@@ -100,6 +100,37 @@ import Testing
         #expect(try store.pendingLikes("NAS").isEmpty)
     }
 
+    @Test func aLikeKnowsWhenItWasGiven() async throws {
+        let store = try await library(servers: ["NAS", "Attic"])
+        let (one, two, other) = (try track(store, "1"), try track(store, "2"), try track(store, "1", "Attic"))
+        func time(_ id: String) throws -> Int64? { try store.trackStats([id])[id]?.likeChangedAt }
+        let start = LibraryStore.nowMs()
+        _ = try await store.putServerLikes(["1", "2"], at: ["1": 1000], server: "NAS", listIsFresh: true)
+        #expect(try time(one) == 1000, "the server knows")
+        #expect(try #require(try time(two)) >= start)
+        // Another song of the recording takes the like over as it is.
+        try await store.linkRecording([one, other])
+        #expect(try like(store, other) == .liked && time(other) == 1000)
+        // Plays and a reset that leaves likes alone do not touch it.
+        try await store.updateStats([one]) { _, stats in stats.playCount += 1 }
+        try await store.setLike([one], .liked)
+        try await store.resetStats([one])
+        #expect(try time(one) == 1000)
+        try await store.setLike([one], .none)
+        #expect(try #require(try time(one)) >= start && time(other) == time(one))
+    }
+
+    @Test func aPlayKeepsTheServersSongItWasHeardFrom() async throws {
+        let store = try await library()
+        let one = try track(store, "1")
+        var event = PlaybackEventInput(trackID: one, playedAt: 1000, playedMs: 60_000, durationMs: 60_000, outcome: "completed")
+        event.details.remote = RemoteItem(serverID: "NAS", itemID: "1")
+        try await store.recordPlaybackEvent(event)
+        try await store.removeServer("NAS")
+        let kept = try #require(try store.playbackHistory().first)
+        #expect(kept.trackID == nil && kept.details.remote == RemoteItem(serverID: "NAS", itemID: "1"))
+    }
+
     @Test func aSongThatLeftTheServerStaysLiked() async throws {
         let store = try await library()
         let one = try track(store, "1")

@@ -12,6 +12,7 @@ import Foundation
 import MuciFoundation
 import MuciLibraryStore
 import MuciModels
+import PluginKit
 
 /// Controller that manages smart playback with preference-based shuffle.
 /// Coordinates between the shuffle session, playback tracking, and stats persistence.
@@ -645,6 +646,9 @@ final class SmartPlaybackController {
             details.furthestMs = Int64((tracker.maxProgressReached * 1000).rounded())
             details.seeked = tracker.hadSeekActivity
             details.utcOffsetSeconds = TimeZone.current.secondsFromGMT(for: endedAt)
+            if accumulatedSeconds > 0, case .remote(let song) = track.playing.locator {
+                details.remote = RemoteItem(serverID: song.source.rawValue, itemID: song.item)
+            }
             enqueuePlaybackHistoryRecord(
                 PlaybackHistoryEntry(
                     trackID: trackID,

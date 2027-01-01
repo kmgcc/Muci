@@ -382,10 +382,15 @@ extension LibraryStore {
         }
         try Self.recordingsChanged(db, members.map { $0["id"] }, context: &context)
         // One recording has one like.
-        let states = Set(try String.fetchAll(db, sql: """
-            SELECT DISTINCT coalesce(s.like_state, 'none') FROM recording_version v LEFT JOIN track_stats s ON s.track_id = v.track_id WHERE v.recording_id = ?
-            """, arguments: [recording]).compactMap(LikeState.init(rawValue:)))
-        if states.count > 1 { try putLike(db, members[0]["id"], states.contains(.liked) ? .liked : .disliked, context: &context) }
+        let states = try Row.fetchAll(db, sql: """
+            SELECT coalesce(s.like_state, 'none') AS state, min(s.like_changed_at) AS time
+            FROM recording_version v LEFT JOIN track_stats s ON s.track_id = v.track_id WHERE v.recording_id = ? GROUP BY state
+            """, arguments: [recording])
+        if states.count > 1 {
+            func decided(_ state: LikeState) -> Row? { states.first { ($0["state"] as String) == state.rawValue } }
+            let state: LikeState = decided(.liked) == nil ? .disliked : .liked
+            try putLike(db, members[0]["id"], state, at: decided(state)?["time"], context: &context)
+        }
         return true
     }
 

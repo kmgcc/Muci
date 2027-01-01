@@ -243,7 +243,7 @@ enum OpenFormat {
         }
         struct Stats: Encodable {
             var like: String, playCount: Int, completePlayCount: Int, skipCount: Int, quickSkipCount: Int, playedSeconds: Double
-            var lastPlayedAt: Date?, lastCompletedAt: Date?, lastSkippedAt: Date?
+            var lastPlayedAt: Date?, lastCompletedAt: Date?, lastSkippedAt: Date?, likeChangedAt: Date?
         }
 
         var id: String, title: String, artist: String, album: String, albumID: String?, albumArtist: String?
@@ -278,7 +278,7 @@ enum OpenFormat {
             stats = Stats(like: played.like.rawValue, playCount: played.playCount, completePlayCount: played.completePlayCount, skipCount: played.skipCount,
                           quickSkipCount: played.quickSkipCount, playedSeconds: Double(played.totalPlayedMs) / 1000,
                           lastPlayedAt: played.lastPlayedAt.map(OpenFormat.date), lastCompletedAt: played.lastCompletedAt.map(OpenFormat.date),
-                          lastSkippedAt: played.lastSkippedAt.map(OpenFormat.date))
+                          lastSkippedAt: played.lastSkippedAt.map(OpenFormat.date), likeChangedAt: played.likeChangedAt.map(OpenFormat.date))
         }
     }
 
@@ -362,7 +362,7 @@ enum OpenFormat {
     struct Event: Encodable {
         var id: String?, trackID: String?, playedAt: Date, playedSeconds: Double?, duration: Double?, title: String?, artist: String?, album: String?, outcome: String?
         var endedAt: Date?, startReason: String?, endReason: String?, orderMode: String?, placement: String?, queueSource: String?
-        var endPosition: Double?, furthestPosition: Double?, seeked: Bool?, utcOffsetSeconds: Int?
+        var endPosition: Double?, furthestPosition: Double?, seeked: Bool?, utcOffsetSeconds: Int?, serverID: String?, serverItemID: String?
 
         init(_ row: Row) {
             (id, trackID) = (row["event_uuid"], row["track_id"])
@@ -377,6 +377,7 @@ enum OpenFormat {
             endPosition = details.endPositionMs.map { Double($0) / 1000 }
             furthestPosition = details.furthestMs.map { Double($0) / 1000 }
             (seeked, utcOffsetSeconds) = (details.seeked, details.utcOffsetSeconds)
+            (serverID, serverItemID) = (details.remote?.serverID, details.remote?.itemID)
         }
     }
 

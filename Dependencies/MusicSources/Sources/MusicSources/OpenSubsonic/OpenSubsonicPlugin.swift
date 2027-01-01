@@ -235,8 +235,7 @@ extension OpenSubsonicClient: FavoriteHandling, PlayReporting {
     func hasPlay(of trackID: String, at date: Date) async throws -> Bool? {
         guard let song = try await call("getSong", ["id": trackID]).song else { return nil }
         guard let played = song.played.flatMap({ $0.isEmpty ? nil : $0 }) else { return (song.playCount ?? 0) > 0 ? nil : false }
-        let withFraction = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-        guard let last = (try? withFraction.parse(played)) ?? (try? Date.ISO8601FormatStyle().parse(played)) else { return nil }
+        guard let last = Subsonic.date(played) else { return nil }
         // Servers may keep whole seconds only.
         return last.timeIntervalSince(date) > -1.5
     }

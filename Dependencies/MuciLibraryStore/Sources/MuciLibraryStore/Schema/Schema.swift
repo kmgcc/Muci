@@ -85,6 +85,7 @@ enum Schema {
         CREATE TABLE server_removed_item (
           server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,
           remote_item_id TEXT NOT NULL,
+          removed_at INTEGER NOT NULL,
           PRIMARY KEY (server_id, remote_item_id)
         ) STRICT, WITHOUT ROWID;
         -- The addresses of one server over different networks, the preferred one first.
@@ -157,6 +158,7 @@ enum Schema {
           volume_uuid TEXT, file_id INTEGER, size INTEGER, mtime_ns INTEGER,
           PRIMARY KEY (media_asset_id, role)
         ) STRICT, WITHOUT ROWID;
+        CREATE INDEX media_companion_source ON media_companion(source_id);
 
         CREATE TABLE track_segment_state (
           media_asset_id TEXT NOT NULL REFERENCES media_asset(id) ON DELETE CASCADE,
@@ -265,7 +267,8 @@ enum Schema {
           track_id TEXT PRIMARY KEY REFERENCES track(id) ON DELETE CASCADE,
           recording_id TEXT NOT NULL,
           is_lead INTEGER NOT NULL,
-          evidence TEXT NOT NULL CHECK (evidence IN ('user','content','alike')),
+          -- `RecordingEvidence`; more kinds may come.
+          evidence TEXT NOT NULL,
           linked_at INTEGER
         ) STRICT;
         CREATE INDEX recording_version_recording ON recording_version(recording_id);
@@ -308,7 +311,9 @@ enum Schema {
           last_played_at INTEGER, last_completed_at INTEGER, last_skipped_at INTEGER,
           like_state TEXT NOT NULL DEFAULT 'none',
           preference_score REAL,
-          counted_from INTEGER
+          counted_from INTEGER,
+          -- When `like_state` last became what it is; NULL: before version 2.
+          like_changed_at INTEGER
         ) STRICT;
         CREATE INDEX track_stats_last_played ON track_stats(last_played_at);
         CREATE INDEX track_stats_preference ON track_stats(preference_score);
@@ -319,6 +324,7 @@ enum Schema {
           number INTEGER NOT NULL,
           PRIMARY KEY (album_id, track_id)
         ) STRICT, WITHOUT ROWID;
+        CREATE INDEX album_track_number_track ON album_track_number(track_id);
 
         -- Playlists and ordering -----------------------------------------
         CREATE TABLE playlist (
@@ -394,6 +400,8 @@ enum Schema {
           monitor_policy TEXT NOT NULL,
           created_at INTEGER
         ) STRICT;
+        CREATE INDEX playlist_source_binding_playlist ON playlist_source_binding(playlist_id);
+        CREATE INDEX playlist_source_binding_source ON playlist_source_binding(source_id);
         -- The folders that brought a song into a playlist.
         CREATE TABLE playlist_entry_source (
           playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
@@ -402,16 +410,19 @@ enum Schema {
           PRIMARY KEY (playlist_id, track_id, binding_id)
         ) STRICT, WITHOUT ROWID;
         CREATE INDEX playlist_entry_source_binding ON playlist_entry_source(binding_id);
+        CREATE INDEX playlist_entry_source_track ON playlist_entry_source(track_id);
         CREATE TABLE binding_exclusion (
           binding_id TEXT NOT NULL REFERENCES playlist_source_binding(id) ON DELETE CASCADE,
           track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
           PRIMARY KEY (binding_id, track_id)
         ) STRICT, WITHOUT ROWID;
+        CREATE INDEX binding_exclusion_track ON binding_exclusion(track_id);
         CREATE TABLE playlist_exclusion (
           playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
           track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
           PRIMARY KEY (playlist_id, track_id)
         ) STRICT, WITHOUT ROWID;
+        CREATE INDEX playlist_exclusion_track ON playlist_exclusion(track_id);
 
         CREATE TABLE collection_order (
           scope_type TEXT NOT NULL,
@@ -447,6 +458,8 @@ enum Schema {
           cover_resource TEXT,
           payload TEXT
         ) STRICT;
+        CREATE INDEX conversion_record_track ON conversion_record(track_id);
+        CREATE INDEX conversion_record_output ON conversion_record(output_media_asset_id);
 
         -- Resources (design §6, §7) ---------------------------------------
         CREATE TABLE resource (
@@ -517,7 +530,11 @@ enum Schema {
           -- Everything known about the play, so figures derived from the
           -- history can be computed anew.
           start_reason TEXT, end_reason TEXT, order_mode TEXT, placement TEXT, queue_source TEXT,
-          ended_at INTEGER, end_position_ms INTEGER, furthest_ms INTEGER, seeked INTEGER, utc_offset_s INTEGER
+          ended_at INTEGER, end_position_ms INTEGER, furthest_ms INTEGER, seeked INTEGER, utc_offset_s INTEGER,
+          -- The server's song that was heard; NULL: a file of the library's
+          -- own. Stays when the song or its server leaves the library.
+          server_id TEXT,
+          remote_item_id TEXT
         ) STRICT;
         CREATE UNIQUE INDEX playback_event_uuid ON playback_event(event_uuid) WHERE event_uuid IS NOT NULL;
         CREATE INDEX playback_event_played ON playback_event(played_at);
@@ -545,6 +562,7 @@ enum Schema {
           analyzed_at INTEGER,
           PRIMARY KEY (media_asset_id, segment_key, motion_hash)
         ) STRICT, WITHOUT ROWID;
+        CREATE INDEX motion_alignment_motion ON motion_alignment(motion_hash);
         CREATE TABLE enrichment_record (
           query_key TEXT PRIMARY KEY,
           entity_type TEXT NOT NULL,

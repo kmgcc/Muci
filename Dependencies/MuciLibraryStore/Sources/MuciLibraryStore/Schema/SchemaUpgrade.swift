@@ -31,8 +31,9 @@ enum SchemaUpgrade {
     }
 
     /// 1 (Muci 2.6.0) → 2: music servers, songs that are on one,
-    /// libraries without local songs, songs that are one recording, and
-    /// playlists that hold a song more than once.
+    /// libraries without local songs, songs that are one recording, playlists
+    /// that hold a song more than once, where a play was heard from and when a
+    /// song was liked.
     private static func serversAndRepeatedEntries(_ db: Database) throws {
         try db.execute(sql: """
         -- Music servers, each with one account. The password is in the keychain.
@@ -49,6 +50,7 @@ enum SchemaUpgrade {
         CREATE TABLE server_removed_item (
           server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,
           remote_item_id TEXT NOT NULL,
+          removed_at INTEGER NOT NULL,
           PRIMARY KEY (server_id, remote_item_id)
         ) STRICT, WITHOUT ROWID;
         -- The addresses of one server over different networks, the preferred one first.
@@ -164,7 +166,8 @@ enum SchemaUpgrade {
           track_id TEXT PRIMARY KEY REFERENCES track(id) ON DELETE CASCADE,
           recording_id TEXT NOT NULL,
           is_lead INTEGER NOT NULL,
-          evidence TEXT NOT NULL CHECK (evidence IN ('user','content','alike')),
+          -- `RecordingEvidence`; more kinds may come.
+          evidence TEXT NOT NULL,
           linked_at INTEGER
         ) STRICT;
         CREATE INDEX recording_version_recording ON recording_version(recording_id);
@@ -214,6 +217,7 @@ enum SchemaUpgrade {
         DROP TABLE playlist_entry_source;
         ALTER TABLE playlist_entry_source_new RENAME TO playlist_entry_source;
         CREATE INDEX playlist_entry_source_binding ON playlist_entry_source(binding_id);
+        CREATE INDEX playlist_entry_source_track ON playlist_entry_source(track_id);
         CREATE TABLE playlist_entry_new (
           id INTEGER PRIMARY KEY,
           playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
@@ -233,6 +237,20 @@ enum SchemaUpgrade {
         WHEN NOT EXISTS (SELECT 1 FROM playlist_entry WHERE playlist_id = OLD.playlist_id AND track_id = OLD.track_id) BEGIN
           DELETE FROM playlist_entry_source WHERE playlist_id = OLD.playlist_id AND track_id = OLD.track_id;
         END;
+
+        ALTER TABLE track_stats ADD COLUMN like_changed_at INTEGER;
+        ALTER TABLE playback_event ADD COLUMN server_id TEXT;
+        ALTER TABLE playback_event ADD COLUMN remote_item_id TEXT;
+        -- Deleting a row looks for what refers to it.
+        CREATE INDEX media_companion_source ON media_companion(source_id);
+        CREATE INDEX album_track_number_track ON album_track_number(track_id);
+        CREATE INDEX playlist_source_binding_playlist ON playlist_source_binding(playlist_id);
+        CREATE INDEX playlist_source_binding_source ON playlist_source_binding(source_id);
+        CREATE INDEX binding_exclusion_track ON binding_exclusion(track_id);
+        CREATE INDEX playlist_exclusion_track ON playlist_exclusion(track_id);
+        CREATE INDEX conversion_record_track ON conversion_record(track_id);
+        CREATE INDEX conversion_record_output ON conversion_record(output_media_asset_id);
+        CREATE INDEX motion_alignment_motion ON motion_alignment(motion_hash);
         """)
     }
 }

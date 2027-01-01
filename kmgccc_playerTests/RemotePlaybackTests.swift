@@ -1,4 +1,5 @@
 import AVFoundation
+import MuciLibraryStore
 import MusicSources
 import PluginKit
 import XCTest
@@ -637,6 +638,21 @@ final class RemotePlaybackTests: XCTestCase {
         XCTAssertEqual(server.requests.count, requests)
     }
 
+    func testAPlayKeepsWhereItWasHeardFrom() async throws {
+        let silence = TestSong(seconds: 3, isSilent: true).wav
+        let server = try await TestServer { _, _ in .file(silence) }
+        let (registry, id) = try connect(to: server)
+        let records = MemoryPlaybackHistory()
+        let (service, _, root) = try makeService(registry, recordingTo: records)
+        defer { service.stop(); try? FileManager.default.removeItem(at: root) }
+        try silence.write(to: root.appending(path: "local.wav"))
+        let there = Track(title: "there", duration: 3, mediaLocator: .remote(RemoteTrackID(source: id, item: "one")), libraryRootSnapshot: root.path)
+        service.playTracks([there, local("local.wav", root)], startingAt: 0, source: nil, startPolicy: .forceSequentialTemporary)
+        try await until(20) { records.entries.count == 2 }
+        XCTAssertEqual(records.entries.map(\.title), ["there", "local.wav"])
+        XCTAssertEqual(records.entries.map(\.details.remote), [RemoteItem(serverID: id.rawValue, itemID: "one"), nil])
+    }
+
     /// The server hangs up after six seconds of the song, then stays away or
     /// says that it no longer has it.
     func testAnotherVersionTakesOverWhereTheServerBrokeOff() async throws {
@@ -734,11 +750,12 @@ final class RemotePlaybackTests: XCTestCase {
 
     // MARK: Helpers
 
-    private func makeService(_ registry: RemoteSourceRegistry?, _ sources: (any RemoteAudioLocating)? = nil)
+    private func makeService(_ registry: RemoteSourceRegistry?, _ sources: (any RemoteAudioLocating)? = nil,
+                             recordingTo backend: MemoryPlaybackHistory = MemoryPlaybackHistory())
         throws -> (AVAudioPlaybackService, PlaybackHistoryStore, URL) {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let history = PlaybackHistoryStore.inMemory()
+        let history = PlaybackHistoryStore(backend: backend)
         let service = AVAudioPlaybackService(
             smartController: SmartPlaybackController(playbackHistoryStore: history, preferenceStatsService: PreferenceStatsService()),
             libraryPaths: LibraryPaths(rootURL: root), remoteSources: registry ?? RemoteSourceRegistry(), audioLocator: sources)

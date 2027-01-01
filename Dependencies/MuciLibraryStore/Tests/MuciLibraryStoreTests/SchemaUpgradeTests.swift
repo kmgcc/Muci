@@ -32,6 +32,8 @@ import Testing
                     """, arguments: [id])
                 try db.execute(sql: "INSERT INTO playlist_entry (playlist_id, track_id, position, added_at, manual) VALUES ('P', ?, ?, 9, ?)", arguments: [id, 1 - index, index])
                 try db.execute(sql: "INSERT INTO playlist_entry_source VALUES ('P', ?, 'B')", arguments: [id])
+                try db.execute(sql: "INSERT INTO track_stats (track_id, play_count, like_state) VALUES (?, 3, 'liked')", arguments: [id])
+                try db.execute(sql: "INSERT INTO playback_event (track_id, played_at, title, event_uuid) VALUES (?1, 5, ?1, ?1)", arguments: [id])
             }
         }
         try pool.close()
@@ -42,7 +44,9 @@ import Testing
             // Comments and the quotes a rename leaves say nothing.
             Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: "SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL").map { row in
                 let lines = (row["sql"] as String).split(separator: "\n").map { $0.prefix(upTo: $0.range(of: "--")?.lowerBound ?? $0.endIndex) }
+                // Added columns come with other spaces.
                 let text = lines.joined(separator: " ").replacing("\"", with: "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    .replacing(" ,", with: ",").replacing(" )", with: ")")
                 return (row["name"] as String, text)
             })
         }
@@ -58,6 +62,23 @@ import Testing
         #expect(try upgraded.pool.read { try Bool.fetchOne($0, sql: "PRAGMA foreign_keys") } == true)
     }
 
+    /// Deleting a row looks for every row that refers to it; without an index
+    /// that reads the whole table for each one.
+    @Test func everyReferenceHasAnIndex() throws {
+        let store = try LibraryStore.create(at: unusedLibraryURL(), name: "New")
+        try store.pool.read { db in
+            for table in try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") {
+                let first = Set(try String.fetchAll(db, sql: """
+                    SELECT c.name FROM pragma_index_list(?1) l JOIN pragma_index_info(l.name) c WHERE c.seqno = 0
+                    UNION SELECT name FROM pragma_table_info(?1) WHERE pk = 1
+                    """, arguments: [table]))
+                for column in try String.fetchAll(db, sql: "SELECT \"from\" FROM pragma_foreign_key_list(?)", arguments: [table]) {
+                    #expect(first.contains(column), "\(table).\(column)")
+                }
+            }
+        }
+    }
+
     @Test func everythingIsKeptAndABackupIsMade() async throws {
         let root = unusedLibraryURL()
         try old(at: root)
@@ -66,6 +87,9 @@ import Testing
         let place = try #require(try store.playbackSnapshots(["one"]).value.first?.locations.first)
         #expect(place.id == "at one" && place.sourceID == "S" && place.relativePath == "one" && place.videoSource == "v" && place.remote == nil)
         #expect(try store.changeSeq() == 7)
+        let stats = try #require(try store.trackStats(["one"])["one"])
+        #expect(stats.playCount == 3 && stats.like == .liked && stats.likeChangedAt == nil)
+        #expect(try store.playbackHistory().count == 2 && store.playbackHistory().allSatisfy { $0.details.remote == nil })
         let backup = try #require(LibraryStore.backups(at: root).first)
         #expect(try LibraryStore.inspectBackup(backup.url).schemaVersion == 1)
         // Folder bindings still know what they brought.

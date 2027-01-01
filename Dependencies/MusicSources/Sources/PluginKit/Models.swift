@@ -76,6 +76,8 @@ public struct SourceTrack: Sendable, Equatable {
     public var file = File()
     public var artworkID: String?
     public var isFavorite = false
+    /// When it became one, if the service tells.
+    public var favoriteSince: Date?
     public var playCount = 0
     /// Evidence that two sources mean the same recording.
     public var isrc: [String] = []

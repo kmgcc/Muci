@@ -9,6 +9,11 @@ public struct RemoteItem: Sendable, Equatable {
     public var serverID: String
     public var itemID: String
 
+    public init(serverID: String, itemID: String) {
+        self.serverID = serverID
+        self.itemID = itemID
+    }
+
     init?(_ row: Row) {
         guard let server: String = row["server_id"], let item: String = row["remote_item_id"] else { return nil }
         (serverID, itemID) = (server, item)

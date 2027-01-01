@@ -65,7 +65,7 @@ import Testing
         #expect(first.title == "歌" && first.artists.map(\.name) == ["甲", "乙"] && first.album?.title == "专辑")
         #expect(first.milliseconds == 201_000 && first.trackNumber == 3 && first.year == nil && first.genre == nil)
         #expect(first.file.type == "flac" && first.file.sampleRate == 96000 && first.file.bitDepth == 24)
-        #expect(first.isFavorite && first.playCount == 7 && first.isrc == ["I1"])
+        #expect(first.isFavorite && first.favoriteSince == Date(timeIntervalSince1970: 1_767_225_600) && first.playCount == 7 && first.isrc == ["I1"])
         #expect(page.items[1].id == "2" && page.items[1].artists == [SourceArtist(name: "Solo")] && !page.items[1].isFavorite)
         #expect(page.next == 502, "a short page may just be the server's limit")
         let sent = parameters(setup.server.requests[0].path)

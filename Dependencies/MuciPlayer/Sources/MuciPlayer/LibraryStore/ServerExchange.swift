@@ -123,15 +123,16 @@ struct ServerExchange {
     }
 
     private func readLikes(listIsFresh: Bool) async throws -> Bool {
-        var liked: Set<String> = [], next: Int? = 0
+        var liked: Set<String> = [], times: [String: Int64] = [:], next: Int? = 0
         while let offset = next {
             let page = try await plugin.run(.readFavorites, with: \.favorites, timeout: .seconds(60)) { try await $0.favorites(from: offset) }
             let known = liked.count
             liked.formUnion(page.items.map(\.id))
+            for song in page.items { times[song.id] = song.favoriteSince.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } }
             next = liked.count > known ? page.next : nil
         }
-        let all = liked, server = server
-        return try await session.write { try await $0.putServerLikes(all, server: server, listIsFresh: listIsFresh) }
+        let all = liked, since = times, server = server
+        return try await session.write { try await $0.putServerLikes(all, at: since, server: server, listIsFresh: listIsFresh) }
     }
 
     // MARK: Playlists

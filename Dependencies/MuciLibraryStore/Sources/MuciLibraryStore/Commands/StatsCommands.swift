@@ -22,6 +22,8 @@ public struct TrackStats: Sendable, Equatable {
     public var preferenceScore: Double?
     /// Set by a reset: plays before it no longer count toward the score.
     var countedFrom: Int64?
+    /// When `like` last changed, as far as that is known; kept by the store.
+    public internal(set) var likeChangedAt: Int64?
 
     public init() {}
 
@@ -37,6 +39,7 @@ public struct TrackStats: Sendable, Equatable {
         like = LikeState(rawValue: row["like_state"]) ?? .none
         preferenceScore = row["preference_score"]
         countedFrom = row["counted_from"]
+        likeChangedAt = row["like_changed_at"]
     }
 }
 
@@ -58,6 +61,8 @@ public struct PlaybackEventDetails: Sendable, Equatable {
     public var seeked: Bool?
     /// The listener's time zone, for the local day of the play.
     public var utcOffsetSeconds: Int?
+    /// The server's song that was heard; nil for a file of the library's own.
+    public var remote: RemoteItem?
 
     public init() {}
 
@@ -72,6 +77,7 @@ public struct PlaybackEventDetails: Sendable, Equatable {
         furthestMs = row["furthest_ms"]
         seeked = row["seeked"]
         utcOffsetSeconds = row["utc_offset_s"]
+        remote = RemoteItem(row)
     }
 }
 
@@ -142,16 +148,18 @@ extension LibraryStore {
                 let old = try Row.fetchOne(db, sql: "SELECT * FROM track_stats WHERE track_id = ?", arguments: [id]).map(TrackStats.init(row:))
                 var stats = old ?? TrackStats()
                 update(id, &stats)
+                let likeChanged = stats.like != (old?.like ?? LikeState.none)
+                stats.likeChangedAt = likeChanged ? context.now : old?.likeChangedAt
                 guard stats != (old ?? TrackStats()) else { continue }
                 try db.execute(sql: """
                     INSERT OR REPLACE INTO track_stats (track_id, play_count, complete_play_count, skip_count, quick_skip_count, total_played_ms,
-                      last_played_at, last_completed_at, last_skipped_at, like_state, preference_score, counted_from)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      last_played_at, last_completed_at, last_skipped_at, like_state, preference_score, counted_from, like_changed_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, arguments: [id, stats.playCount, stats.completePlayCount, stats.skipCount, stats.quickSkipCount, stats.totalPlayedMs,
                                      stats.lastPlayedAt, stats.lastCompletedAt, stats.lastSkippedAt, stats.like.rawValue,
-                                     old?.preferenceScore, stats.countedFrom])
+                                     old?.preferenceScore, stats.countedFrom, stats.likeChangedAt])
                 context.batch.stats.insert(id)
-                if stats.like != old?.like ?? .none { try self.putLike(db, id, stats.like, context: &context) }
+                if likeChanged { try self.putLike(db, id, stats.like, context: &context) }
                 if stats.countedFrom != old?.countedFrom { reset.append(id) }
             }
             if !reset.isEmpty { try ListeningScore.refresh(db, reset) }
@@ -175,13 +183,15 @@ extension LibraryStore {
         let album = (snapshot?["album_title"] as String?) ?? event.album
         try db.execute(sql: """
             INSERT INTO playback_event (track_id, played_at, played_ms, duration_ms, title, artist, album, outcome, event_uuid,
-              start_reason, end_reason, order_mode, placement, queue_source, ended_at, end_position_ms, furthest_ms, seeked, utc_offset_s)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              start_reason, end_reason, order_mode, placement, queue_source, ended_at, end_position_ms, furthest_ms, seeked, utc_offset_s,
+              server_id, remote_item_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [snapshot == nil ? nil : event.trackID, event.playedAt, event.playedMs, event.durationMs,
                              title, artist, album,
                              event.outcome, event.eventUUID, event.details.startReason, event.details.endReason, event.details.orderMode,
                              event.details.placement, event.details.queueSource, event.details.endedAt, event.details.endPositionMs,
-                             event.details.furthestMs, event.details.seeked, event.details.utcOffsetSeconds])
+                             event.details.furthestMs, event.details.seeked, event.details.utcOffsetSeconds,
+                             event.details.remote?.serverID, event.details.remote?.itemID])
         context.batch.history = true
         if snapshot != nil, Self.isHeard(event) { try queuePlay(db, track: event.trackID, at: event.playedAt) }
         if snapshot != nil, event.outcome != PlaybackEventInput.tooShort {
