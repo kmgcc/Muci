@@ -22,6 +22,8 @@ private nonisolated final class Shelf: @unchecked Sendable {
     private var refused: Set<String> = []
     /// Songs on a page of the list, and whether the second page gets lost.
     private var pageSize = 500, losesSecondPage = false
+    /// Songs removed from the server as soon as it has sent a first page.
+    private var leaving: Set<String> = []
     /// Bumped with every change, as a server's time stamp would be.
     private var stamp = 0
 
@@ -31,6 +33,7 @@ private nonisolated final class Shelf: @unchecked Sendable {
     }
     func setSongs(_ ids: [String], audio data: Data? = nil) { lock.withLock { songs = ids; audio = data ?? audio } }
     func setOnline(_ on: Bool) { lock.withLock { isOnline = on } }
+    func dropAfterNextPage(_ ids: Set<String>) { lock.withLock { leaving = ids } }
     func refuse(_ ids: Set<String>) { lock.withLock { refused = ids } }
     func setPages(of size: Int, losingSecond: Bool) { lock.withLock { pageSize = size; losesSecondPage = losingSecond } }
 
@@ -54,6 +57,8 @@ private nonisolated final class Shelf: @unchecked Sendable {
                 let offset = Int(one("songOffset")) ?? 0
                 if offset > 0, losesSecondPage { return .text(503, "text/plain", "away") }
                 body = #""searchResult3":{"song":[\#(songs.dropFirst(offset).prefix(pageSize).map(song).joined(separator: ","))]}"#
+                songs.removeAll(where: leaving.contains)
+                leaving = []
             case "stream": return songs.contains(one("id")) && !audio.isEmpty ? .file(audio) : .text(404, "text/plain", "")
             case "getStarred2": body = #""starred2":{"song":[\#(likes.sorted().map(song).joined(separator: ","))]}"#
             case "star": likes.insert(one("id"))
@@ -301,6 +306,46 @@ final class StoreImportTests: XCTestCase {
         shelf.setSongs(["1", "2", "3", "4"])
         service.refresh(id, readsSongs: false)
         try await eventually("the new song comes in") { try store.librarySummary().value.tracks == 4 }
+        try? await service.remove(id)
+        await service.stop()
+    }
+
+    /// A song removed while the list is read moves the others up a place: one
+    /// of them is on no page, yet still on the server.
+    func testAListThatChangesWhileItIsReadLosesNoSong() async throws {
+        let store = try await open(mode: "undecided"), shelf = Shelf()
+        shelf.setSongs(["1", "2", "3", "4", "5", "6"])
+        shelf.setPages(of: 2, losingSecond: false)
+        let server = try await TestServer { request, _ in shelf.answer(request) }
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let service = StoreServerService(session: session, sources: sources, passwords: ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)"), plugins: MusicPlugins())
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        try await service.add(service.verify(record("me", [live]), password: "p"))
+        let id = try XCTUnwrap(store.servers().first?.id)
+        func here() throws -> [Int?] { let item = try store.serverOverviews().value.first; return [item?.songs, item?.gone] }
+        func read() async throws {
+            try await settled(service, [id])
+            service.refresh(id, readsSongs: true)
+            try await settled(service, [id])
+            XCTAssertNil(service.states[id]?.problem)
+        }
+        try await settled(service, [id])
+        XCTAssertEqual(try here(), [6, 0])
+
+        // "3" is on no page of the first reading.
+        shelf.dropAfterNextPage(["1"])
+        try await read()
+        XCTAssertEqual(try here(), [6, 0])
+        try await read()
+        XCTAssertEqual(try here(), [5, 1], "only the one removed there")
+
+        // To be removed here as well, a song has to be missing from two lists.
+        try await store.finishServerCatalog(id, listed: ["3", "4", "5", "6"], removesGone: true)
+        XCTAssertEqual(try here(), [4, 1])
+        XCTAssertEqual(try store.librarySummary().value.tracks, 5)
+
+        _ = try await store.putServerSongs([ServerSong(id: "7", title: "", artists: ["A"], milliseconds: 1, audio: ImportedAudio(format: "flac"))], server: id)
+        XCTAssertTrue(try store.trackRows(store.trackIDs(matching: .all([]), orderedBy: [TrackOrdering(.title)]).value).contains { $0.title == "未知歌曲" })
         try? await service.remove(id)
         await service.stop()
     }

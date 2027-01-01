@@ -124,14 +124,40 @@ import Testing
         #expect(try track(store, "1") != nil)
     }
 
-    @Test func droppedSongsLeaveAtOnceWhenAskedTo() async throws {
+    @Test func droppedSongsLeaveWithTheNextListWhenAskedTo() async throws {
         let store = try await library(60)
-        try await store.finishServerCatalog("NAS", listed: Set((2...60).map(String.init)), removesGone: true)
-        #expect(try track(store, "1") == nil)
+        let without1 = Set((2...60).map(String.init)), without2 = Set((3...60).map(String.init))
+        #expect(try store.lacksServerSongs("NAS", listed: without1, removesGone: false))
+        try await store.finishServerCatalog("NAS", listed: without1, removesGone: true)
+        #expect(try track(store, "1") != nil && !isPlayable(store, "1"))
+        // Marked already, it is looked for again only before it is removed.
+        #expect(try !store.lacksServerSongs("NAS", listed: without1, removesGone: false))
+        #expect(try store.lacksServerSongs("NAS", listed: without1, removesGone: true))
+        // Each song waits for a list of its own.
+        try await store.finishServerCatalog("NAS", listed: without2, removesGone: true)
+        #expect(try track(store, "1") == nil && track(store, "2") != nil)
+        // Back in time, it stays.
+        _ = try await store.putServerSongs([song("2")], server: "NAS")
+        try await store.finishServerCatalog("NAS", listed: without1, removesGone: true)
+        #expect(try isPlayable(store, "2"))
         // Most of the list missing is no reason to delete it.
-        try await store.finishServerCatalog("NAS", listed: ["2", "3"], removesGone: true)
+        for _ in 0..<2 { try await store.finishServerCatalog("NAS", listed: ["2", "3"], removesGone: true) }
         #expect(try store.librarySummary().value.tracks == 59)
         try await store.finishServerCatalog("NAS", listed: [], removesGone: true)
         #expect(try store.librarySummary().value.tracks == 59)
+    }
+
+    @Test func aSongWithoutATitleSaysSo() async throws {
+        let store = try await library()
+        var one = song("8"), two = song("9")
+        (one.title, two.title) = ("", "  ")
+        _ = try await store.putServerSongs([one, two], server: "NAS")
+        let ids = try [#require(try track(store, "8")), #require(try track(store, "9"))]
+        #expect(try store.trackRows(ids).map(\.title) == ["未知歌曲", "未知歌曲"])
+        // Two of them are not one recording for that.
+        #expect(try await store.linkSongsAlike() == 0)
+        one.title = "Named"
+        _ = try await store.putServerSongs([one], server: "NAS")
+        #expect(try store.trackRows([ids[0]]).first?.title == "Named")
     }
 }
