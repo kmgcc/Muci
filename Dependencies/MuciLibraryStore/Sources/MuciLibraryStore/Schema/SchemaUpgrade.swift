@@ -32,8 +32,8 @@ enum SchemaUpgrade {
 
     /// 1 (Muci 2.6.0) → 2: music servers, songs that are on one,
     /// libraries without local songs, songs that are one recording, playlists
-    /// that hold a song more than once, where a play was heard from, and when a
-    /// song was liked and a playlist changed.
+    /// that hold a song more than once, where a play was heard from, when a song
+    /// was liked and a playlist changed, and what other devices know.
     private static func serversAndRepeatedEntries(_ db: Database) throws {
         try db.execute(sql: """
         -- Music servers, each with one account. The password is in the keychain.
@@ -252,6 +252,115 @@ enum SchemaUpgrade {
         CREATE INDEX conversion_record_track ON conversion_record(track_id);
         CREATE INDEX conversion_record_output ON conversion_record(output_media_asset_id);
         CREATE INDEX motion_alignment_motion ON motion_alignment(motion_hash);
+
+        -- Keeps a server's songs in step between devices: what is known of
+        -- them that the server itself cannot store.
+        CREATE TABLE device_sync (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+          url TEXT NOT NULL,
+          device_id TEXT NOT NULL,
+          -- The service's history; another one after it was restored.
+          epoch TEXT NOT NULL,
+          -- Changes up to here were read.
+          position INTEGER NOT NULL DEFAULT 0,
+          -- The kinds of data known when everything was last read.
+          format INTEGER NOT NULL,
+          -- When everything here was last compared.
+          compared_at INTEGER,
+          synced_at INTEGER,
+          UNIQUE (server_id, kind)
+        ) STRICT;
+        -- One value of a song, artist or album, by a key all devices share.
+        CREATE TABLE device_sync_record (
+          sync_id TEXT NOT NULL REFERENCES device_sync(id) ON DELETE CASCADE,
+          entity_type TEXT NOT NULL,
+          entity_key TEXT NOT NULL,
+          collection TEXT NOT NULL,
+          slot TEXT NOT NULL,
+          -- The version the service has; NULL value: none, or deleted.
+          seq INTEGER NOT NULL,
+          value TEXT,
+          modified_at INTEGER NOT NULL,
+          -- What the library had when both sides last agreed.
+          agreed TEXT,
+          -- The service's version waits for the library to take it in.
+          is_waiting INTEGER NOT NULL,
+          PRIMARY KEY (sync_id, entity_type, entity_key, collection, slot)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX device_sync_record_waiting ON device_sync_record(sync_id, entity_type, entity_key) WHERE is_waiting = 1;
+        -- Songs, artists and albums to compare with what was agreed on.
+        CREATE TABLE device_sync_change (
+          sync_id TEXT NOT NULL REFERENCES device_sync(id) ON DELETE CASCADE,
+          entity_type TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          stamp INTEGER NOT NULL,
+          PRIMARY KEY (sync_id, entity_type, entity_id)
+        ) STRICT, WITHOUT ROWID;
+        -- Every way a value changes leaves a note, in the same transaction.
+        CREATE TRIGGER device_sync_metadata_insert AFTER INSERT ON metadata_value BEGIN
+          INSERT INTO device_sync_change (sync_id, entity_type, entity_id, stamp) SELECT id, NEW.entity_type, NEW.entity_id, 1 FROM device_sync WHERE true
+          ON CONFLICT DO UPDATE SET stamp = stamp + 1;
+        END;
+        CREATE TRIGGER device_sync_metadata_update AFTER UPDATE ON metadata_value BEGIN
+          INSERT INTO device_sync_change (sync_id, entity_type, entity_id, stamp) SELECT id, NEW.entity_type, NEW.entity_id, 1 FROM device_sync WHERE true
+          ON CONFLICT DO UPDATE SET stamp = stamp + 1;
+        END;
+        CREATE TRIGGER device_sync_metadata_delete AFTER DELETE ON metadata_value BEGIN
+          INSERT INTO device_sync_change (sync_id, entity_type, entity_id, stamp) SELECT id, OLD.entity_type, OLD.entity_id, 1 FROM device_sync WHERE true
+          ON CONFLICT DO UPDATE SET stamp = stamp + 1;
+        END;
+        CREATE TRIGGER device_sync_resource_insert AFTER INSERT ON resource_link BEGIN
+          INSERT INTO device_sync_change (sync_id, entity_type, entity_id, stamp) SELECT id, NEW.owner_type, NEW.owner_id, 1 FROM device_sync WHERE true
+          ON CONFLICT DO UPDATE SET stamp = stamp + 1;
+        END;
+        CREATE TRIGGER device_sync_resource_update AFTER UPDATE ON resource_link BEGIN
+          INSERT INTO device_sync_change (sync_id, entity_type, entity_id, stamp) SELECT id, NEW.owner_type, NEW.owner_id, 1 FROM device_sync WHERE true
+          ON CONFLICT DO UPDATE SET stamp = stamp + 1;
+        END;
+        CREATE TRIGGER device_sync_resource_delete AFTER DELETE ON resource_link BEGIN
+          INSERT INTO device_sync_change (sync_id, entity_type, entity_id, stamp) SELECT id, OLD.owner_type, OLD.owner_id, 1 FROM device_sync WHERE true
+          ON CONFLICT DO UPDATE SET stamp = stamp + 1;
+        END;
+        CREATE TRIGGER device_sync_track_file AFTER UPDATE OF media_asset_id ON track BEGIN
+          INSERT INTO device_sync_change (sync_id, entity_type, entity_id, stamp) SELECT id, 'track', NEW.id, 1 FROM device_sync WHERE true
+          ON CONFLICT DO UPDATE SET stamp = stamp + 1;
+        END;
+        CREATE TRIGGER device_sync_artist_name AFTER UPDATE OF canonical_name, disambiguation ON artist BEGIN
+          INSERT INTO device_sync_change (sync_id, entity_type, entity_id, stamp) SELECT id, 'artist', NEW.id, 1 FROM device_sync WHERE true
+          ON CONFLICT DO UPDATE SET stamp = stamp + 1;
+        END;
+        CREATE TRIGGER device_sync_album_key AFTER UPDATE OF canonical_key ON album BEGIN
+          INSERT INTO device_sync_change (sync_id, entity_type, entity_id, stamp) SELECT id, 'album', NEW.id, 1 FROM device_sync WHERE true
+          ON CONFLICT DO UPDATE SET stamp = stamp + 1;
+        END;
+        -- What left the library was not taken back: it waits for its return.
+        CREATE TRIGGER device_sync_song_gone AFTER DELETE ON media_location WHEN OLD.kind = 'remote' BEGIN
+          UPDATE device_sync_record SET agreed = NULL, is_waiting = value IS NOT NULL
+          WHERE entity_type = 'track' AND entity_key = OLD.remote_item_id
+            AND sync_id IN (SELECT id FROM device_sync WHERE server_id = OLD.server_id);
+        END;
+        CREATE TRIGGER device_sync_artist_gone AFTER DELETE ON artist BEGIN
+          UPDATE device_sync_record SET agreed = NULL, is_waiting = value IS NOT NULL
+          WHERE entity_type = 'artist' AND entity_key = OLD.canonical_name || CASE OLD.disambiguation WHEN '' THEN '' ELSE char(31) || OLD.disambiguation END
+            AND sync_id IN (SELECT id FROM device_sync);
+        END;
+        CREATE TRIGGER device_sync_artist_renamed AFTER UPDATE OF canonical_name, disambiguation ON artist BEGIN
+          UPDATE device_sync_record SET agreed = NULL, is_waiting = value IS NOT NULL
+          WHERE entity_type = 'artist' AND entity_key = OLD.canonical_name || CASE OLD.disambiguation WHEN '' THEN '' ELSE char(31) || OLD.disambiguation END
+            AND sync_id IN (SELECT id FROM device_sync);
+        END;
+        CREATE TRIGGER device_sync_album_gone AFTER DELETE ON album BEGIN
+          UPDATE device_sync_record SET agreed = NULL, is_waiting = value IS NOT NULL
+          WHERE entity_type = 'album' AND entity_key = OLD.canonical_key
+            AND sync_id IN (SELECT id FROM device_sync);
+        END;
+        CREATE TRIGGER device_sync_album_renamed AFTER UPDATE OF canonical_key ON album BEGIN
+          UPDATE device_sync_record SET agreed = NULL, is_waiting = value IS NOT NULL
+          WHERE entity_type = 'album' AND entity_key = OLD.canonical_key
+            AND sync_id IN (SELECT id FROM device_sync);
+        END;
         """)
     }
 }
