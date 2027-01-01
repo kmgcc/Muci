@@ -35,7 +35,10 @@ struct StorageSettingsView: View {
 
             SettingsSection("资料库") {
                 VStack(alignment: .leading, spacing: SettingsStyleTokens.groupSpacing) {
-                    row(musicCategory)
+                    ForEach(musicCategories, id: \.self) { category in
+                        if category != musicCategories.first { Divider() }
+                        row(category)
+                    }
                     Divider()
                     row(.libraryContent)
                     Divider()
@@ -177,8 +180,10 @@ struct StorageSettingsView: View {
         model.activeLibraryName ?? "资料库"
     }
 
-    private var musicCategory: StorageCategory {
-        appSession.libraryCapabilities?.storesAudio == false ? .externalMusic : .music
+    /// A library that leaves its music in place still holds the songs downloaded from servers.
+    private var musicCategories: [StorageCategory] {
+        guard appSession.libraryCapabilities?.storesAudio == false else { return [.music] }
+        return (model.report?.bytes(for: .music) ?? 0) > 0 ? [.externalMusic, .music] : [.externalMusic]
     }
 
     private var categoryColors: [StorageCategory: Color] {
@@ -382,7 +387,7 @@ private extension StorageCategory {
 
     var detail: String {
         switch self {
-        case .music: "复制进资料库的音频文件"
+        case .music: MusicServers.areOffered ? "存放在资料库文件夹里的音频，包括下载的歌曲" : "复制进资料库的音频文件"
         case .externalMusic: "资料库引用的音频，保存在原来的文件夹里"
         case .libraryContent: "歌曲信息、封面、歌词、歌单、播放记录与响度测量"
         case .backups: "资料库数据库的副本"
