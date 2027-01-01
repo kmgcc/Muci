@@ -701,7 +701,7 @@ final class RemotePlaybackTests: XCTestCase {
         var skipped: [SkippedSongs] = []
         service.onSongsSkipped = { skipped.append($0) }
         let song = remote(id, "a"), start = ContinuousClock.now
-        service.playTracks([song], startingAt: 0)
+        service.playTracks([song], startingAt: 0, source: nil, startPolicy: .useSavedMode)
         try await until(5) { !service.isPlaying }
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(3))
         XCTAssertEqual(skipped.map(\.songs), [[.init(song, reason: RemoteAudioError.unreachable.localizedDescription)]])
