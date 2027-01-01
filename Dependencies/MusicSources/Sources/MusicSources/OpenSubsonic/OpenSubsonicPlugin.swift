@@ -161,15 +161,51 @@ extension OpenSubsonicClient: StreamProviding, ArtworkProviding {
 extension OpenSubsonicClient: LyricsProviding {
     func lyrics(for song: LyricsQuery) async throws -> SourceLyrics? {
         guard let id = song.trackID else { return nil }
-        let all = try await call("getLyricsBySongId", ["id": id]).lyricsList?.structuredLyrics?.items ?? []
-        guard let best = all.first(where: { $0.synced == true }) ?? all.first,
+        // Servers that know `enhanced` send the words, and translations as lyrics of their own.
+        let all = (try await call("getLyricsBySongId", ["id": id, "enhanced": "true"]).lyricsList?.structuredLyrics?.items ?? [])
+            .filter { ["", "main"].contains($0.kind ?? "") }
+        let timed = all.filter { $0.synced == true }
+        guard let best = timed.first(where: { $0.cueLine?.items.isEmpty == false }) ?? timed.first ?? all.first,
               let lines = best.line?.items, !lines.isEmpty else { return nil }
         // A positive offset shows the lines earlier.
         let shift = Int64(best.offset ?? 0)
-        return SourceLyrics(lines: lines.map { line in
-            let start = best.synced == true ? max(0, Int64(line.start ?? 0) - shift) : nil
-            return SourceLyrics.Line(start: start, text: line.value ?? "")
+        guard best.synced == true else { return SourceLyrics(lines: lines.map { .init(start: nil, text: $0.value ?? "") }) }
+        let sung = Dictionary(grouping: best.cueLine?.items ?? [], by: \.index)
+        let roles = Dictionary((best.agents?.items ?? []).map { ($0.id, $0.role) }, uniquingKeysWith: { first, _ in first })
+        return SourceLyrics(lines: lines.enumerated().flatMap { index, line in
+            var found: [SourceLyrics.Line] = [], background: [SourceLyrics.Word] = []
+            for part in sung[index] ?? [] {
+                let words = Self.words(of: part, shift: shift), role = part.agentId.flatMap { roles[$0] ?? nil }
+                guard let first = words.first else { continue }
+                if role == "bg" {
+                    background += words
+                } else {
+                    var one = SourceLyrics.Line(start: part.start.map { Self.time($0, shift) } ?? first.start, text: part.value ?? line.value ?? "")
+                    one.end = part.end.map { Self.time($0, shift) }
+                    one.words = words
+                    one.isOtherSinger = role == "voice"
+                    found.append(one)
+                }
+            }
+            guard !found.isEmpty else { return [SourceLyrics.Line(start: Self.time(line.start ?? 0, shift), text: line.value ?? "")] }
+            found[0].background = background
+            return found
         })
+    }
+
+    private static func time(_ value: Double, _ shift: Int64) -> Int64 { max(0, Int64(value) - shift) }
+
+    /// What stands between two words, mostly a space, belongs to the first.
+    private static func words(of line: Subsonic.LyricsList.CueLine, shift: Int64) -> [SourceLyrics.Word] {
+        let cues = line.cue?.items ?? [], text = Array((line.value ?? "").utf8)
+        let starts = cues.compactMap(\.byteStart)
+        let isPlaced = starts.count == cues.count && starts == starts.sorted() && starts.allSatisfy { text.indices.contains($0) }
+        return cues.indices.map { index in
+            let cue = cues[index]
+            let isLast = index == cues.count - 1
+            let own = isPlaced ? String(decoding: text[(index == 0 ? 0 : starts[index])..<(isLast ? text.count : starts[index + 1])], as: UTF8.self) : cue.value ?? ""
+            return .init(start: time(cue.start, shift), end: cue.end.map { time($0, shift) }, text: own)
+        }
     }
 }
 

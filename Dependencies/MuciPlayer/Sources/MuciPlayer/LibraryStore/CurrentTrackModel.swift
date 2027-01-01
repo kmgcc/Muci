@@ -40,7 +40,7 @@ public final class CurrentTrackModel: NowPlayingContentSource {
 
     @ObservationIgnored public var onContentChanged: (@MainActor (UUID) -> Void)?
     /// The playing song, or the next one, has no lyrics.
-    @ObservationIgnored var onMissingLyrics: (@MainActor (String) -> Void)?
+    @ObservationIgnored var onLyricsRead: (@MainActor (NowPlayingTrack) -> Void)?
     @ObservationIgnored private let read: Read
     @ObservationIgnored private let convertLRC: ConvertLRC
     /// The last conversion, so re-reads of an unchanged track do not convert again.
@@ -99,7 +99,7 @@ public final class CurrentTrackModel: NowPlayingContentSource {
         let document = await lyricsDocument(for: snapshot?.value)
         guard upcoming?.id == id, let stale = upcoming?.staleSince else { return }
         guard let snapshot, stale <= snapshot.seq else { return upcoming = nil }
-        noteMissingLyrics(snapshot.value)
+        noteLyrics(snapshot.value)
         upcoming?.snapshot = snapshot
         upcoming?.document = document
     }
@@ -191,16 +191,16 @@ public final class CurrentTrackModel: NowPlayingContentSource {
     public func close() {
         reset()
         onContentChanged = nil
-        onMissingLyrics = nil
+        onLyricsRead = nil
     }
 
     // MARK: Reading
 
     /// A source of lyrics has become available.
-    func askForLyrics() { noteMissingLyrics(track) }
+    func askForLyrics() { noteLyrics(track) }
 
-    private func noteMissingLyrics(_ track: NowPlayingTrack?) {
-        if let track, track.lyrics.isEmpty, !track.lyricsCleared { onMissingLyrics?(track.id) }
+    private func noteLyrics(_ track: NowPlayingTrack?) {
+        if let track, !track.lyricsCleared { onLyricsRead?(track) }
     }
 
     private func invalidate(at seq: Int64) {
@@ -225,7 +225,7 @@ public final class CurrentTrackModel: NowPlayingContentSource {
             let document = await self.lyricsDocument(for: snapshot.value)
             guard !Task.isCancelled, self.followedID == id else { return }
             self.readTask = nil
-            self.noteMissingLyrics(snapshot.value)
+            self.noteLyrics(snapshot.value)
             if snapshot.seq >= self.loadedSeq {
                 self.loadedSeq = snapshot.seq
                 if self.track != snapshot.value || self.lyricsDocument != document {

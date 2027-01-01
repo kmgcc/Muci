@@ -121,7 +121,7 @@ public final class StoreLibrarySession {
                               owner: BackgroundWorkOwner) {
         let servers = StoreServerService(session: self, sources: playback.playbackService.remoteSources)
         self.servers = servers
-        playback.currentTrack.onMissingLyrics = { [weak servers] in servers?.findLyrics(for: $0) }
+        playback.currentTrack.onLyricsRead = { [weak servers] in servers?.findLyrics(for: $0) }
         playback.onSongsAdded = { [weak servers] in servers?.songsAdded() }
         playback.onRemoteSongArrived = { [weak servers] in servers?.songArrived($0, at: $1) }
         let service = playback.playbackService

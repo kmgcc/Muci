@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import MelismaModel
 import MuciBackgroundWork
 import MuciFoundation
 import MuciLibraryStore
@@ -555,14 +556,17 @@ public final class StoreServerService {
 
     // MARK: Lyrics
 
-    /// Asks once for a song that is about to be heard.
-    func findLyrics(for track: String) {
-        guard !isStopped, findingLyrics[track] == nil, !askedLyrics.contains(track) else { return }
+    /// Asks once for a song that is about to be heard. Lyrics that came from a
+    /// server are asked for again, as it may have better ones by now.
+    func findLyrics(for song: NowPlayingTrack) {
+        let track = song.id, isMissing = song.lyrics.isEmpty
+        guard !isStopped, findingLyrics[track] == nil, !askedLyrics.contains(track),
+              song.lyrics.allSatisfy({ !$0.provenance.userSelected && states[$0.provenance.provider] != nil }) else { return }
         findingLyrics[track] = Task { [weak self] in
             let isFound = try? await self?.fillLyrics(track)
             self?.findingLyrics[track] = nil
             // Only once the servers have answered; a song that is only here was looked up when it came in.
-            guard isFound == false, !Task.isCancelled, let self, !self.isStopped, self.askedLyrics.contains(track),
+            guard isMissing, isFound == false, !Task.isCancelled, let self, !self.isStopped, self.askedLyrics.contains(track),
                   (try? await self.session?.read({ try $0.serverItems(of: track).isEmpty })) == false else { return }
             self.onLyricsNotFound?(track)
         }
@@ -579,10 +583,10 @@ public final class StoreServerService {
             do {
                 let found = try await plugin.run(.lyrics, on: .track(item.itemID), with: \.lyrics) { try await $0.lyrics(for: query) }
                 try Task.checkCancellation()
-                guard let lrc = found?.lrc,
-                      let text = try? await LyricsTTMLConverter.ttml(from: lrc, options: .init(applyOffsetTag: false)) else { continue }
+                guard let found, let text = try? await found.ttml() else { continue }
                 let outcome = try await session.write {
-                    try await $0.fillLyrics(track, format: .ttml, text: text, source: .network(provider: item.serverID, itemID: item.itemID, at: LibraryStore.nowMs()))
+                    try await $0.fillLyrics(track, format: .ttml, text: text, source: .network(provider: item.serverID, itemID: item.itemID, at: LibraryStore.nowMs()),
+                                            replacingEarlier: true)
                 }
                 if outcome == .written { return true }
             } catch let error as SourceError {
@@ -601,7 +605,7 @@ public final class StoreServerService {
             switch question {
             case .lyrics(let item):
                 let query = LyricsQuery(trackID: item, title: "", artist: "")
-                return try await source.plugin.run(.lyrics, on: .track(item), with: \.lyrics) { try await $0.lyrics(for: query) }?.lrc != nil
+                return try await source.plugin.run(.lyrics, on: .track(item), with: \.lyrics) { try await $0.lyrics(for: query) }?.isSynced == true
             case .artwork(let artwork):
                 return try await Self.cover(artwork, from: source) != nil
             }
@@ -696,9 +700,26 @@ nonisolated extension ServerSong {
 
 nonisolated extension SourceLyrics {
     /// `nil` for lyrics without times.
-    var lrc: String? {
+    func ttml() async throws -> String? {
         guard isSynced else { return nil }
-        return lines.compactMap { line in
+        guard lines.contains(where: { !$0.words.isEmpty }) else {
+            return try await LyricsTTMLConverter.ttml(from: lrc, options: .init(applyOffsetTag: false))
+        }
+        func range(_ start: Int64, _ end: Int64?) -> LyricRange { LyricRange(Double(start) / 1000, end.map { Double($0) / 1000 }) }
+        func words(_ words: [Word]) -> [LyricWord] { words.map { LyricWord(text: $0.text, range: range($0.start, $0.end)) } }
+        return try await LyricsTTMLConverter.ttml(from: LyricsDocument(groups: lines.compactMap { line in
+            guard let start = line.start, !line.text.allSatisfy(\.isWhitespace) else { return nil }
+            guard !line.words.isEmpty else { return LyricGroup(main: LyricLine(range: range(start, line.end), text: line.text)) }
+            return LyricGroup(
+                main: LyricLine(range: range(start, line.end), words: words(line.words), isWordTimed: true, isDuet: line.isOtherSinger),
+                background: line.background.first.map {
+                    LyricLine(range: range($0.start, line.background.last?.end), words: words(line.background), isWordTimed: true, isBackground: true)
+                })
+        }))
+    }
+
+    private var lrc: String {
+        lines.compactMap { line in
             line.start.map { String(format: "[%02d:%02d.%03d]", Int($0 / 60_000), Int($0 / 1000 % 60), Int($0 % 1000)) + line.text }
         }.joined(separator: "\n")
     }

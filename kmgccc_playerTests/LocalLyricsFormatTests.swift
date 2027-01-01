@@ -6,6 +6,7 @@ import MelismaTTML
 @testable import MuciLyrics
 @testable import MuciModels
 @testable import MuciPlayer
+import PluginKit
 import XCTest
 
 /// Lyric conversion through `LyricsTTMLConverter`: what each source keeps,
@@ -524,6 +525,37 @@ final class LocalLyricsFormatTests: XCTestCase {
 
     private func convertedGroups(_ text: String) async throws -> [LyricGroup] {
         try TTMLDecoder().decode(try await LyricsTTMLConverter.ttml(from: text)).groups
+    }
+
+    // MARK: - Music servers
+
+    func testServerLyricsKeepWordsBackgroundAndSecondSinger() async throws {
+        var first = SourceLyrics.Line(start: 1000, text: "Hello world")
+        first.end = 3000
+        first.words = [.init(start: 1000, end: 1400, text: "Hello "), .init(start: 1500, end: 2000, text: "world")]
+        first.background = [.init(start: 2000, end: 2300, text: "(ah "), .init(start: 2300, end: 2900, text: "ah)")]
+        var other = SourceLyrics.Line(start: 5000, text: "you too")
+        other.words = [.init(start: 5000, end: nil, text: "you "), .init(start: 5500, end: nil, text: "too")]
+        other.isOtherSinger = true
+        let lyrics = SourceLyrics(lines: [first, .init(start: 3000, text: "plain line"), other])
+
+        let found = try await lyrics.ttml()
+        let groups = try TTMLDecoder().decode(try XCTUnwrap(found)).groups
+        XCTAssertEqual(groups.map { $0.main.text.trimmingCharacters(in: .whitespaces) }, ["Hello world", "plain line", "you too"])
+        XCTAssertEqual(groups.map(\.main.hasEffectiveWordTiming), [true, false, true])
+        XCTAssertEqual(groups[0].main.words.filter { !$0.isWhitespaceOnly }.map(\.range.start), [1, 1.5])
+        XCTAssertEqual(groups[0].background?.hasEffectiveWordTiming, true)
+        XCTAssertEqual(groups.map(\.main.isDuet), [false, false, true])
+        XCTAssertEqual(groups[2].main.words.first?.range.end, 5.5)
+    }
+
+    func testServerLyricsWithLineTimesOnlyStayLineTimed() async throws {
+        let found = try await SourceLyrics(lines: [.init(start: 1000, text: "Hello"), .init(start: 2000, text: "World")]).ttml()
+        let groups = try TTMLDecoder().decode(try XCTUnwrap(found)).groups
+        XCTAssertEqual(groups.map(\.main.text), ["Hello", "World"])
+        XCTAssertFalse(groups.contains { $0.main.hasEffectiveWordTiming })
+        let untimed = try await SourceLyrics(lines: [.init(start: nil, text: "Hello")]).ttml()
+        XCTAssertNil(untimed)
     }
 
     private func onlineGroups(

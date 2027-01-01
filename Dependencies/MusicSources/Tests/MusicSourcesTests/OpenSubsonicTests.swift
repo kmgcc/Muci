@@ -90,6 +90,34 @@ import Testing
         #expect(try await lyrics("") == nil)
     }
 
+    /// As Navidrome 0.66 answers with `enhanced`.
+    @Test func lyricsKeepTheirWords() async throws {
+        let answer = #"""
+        "lyricsList":{"structuredLyrics":[
+         {"kind":"translation","lang":"zh","synced":true,"line":[{"start":1000,"value":"译"}]},
+         {"kind":"main","lang":"ja","synced":true,"offset":100,
+          "agents":[{"id":"v1","role":"main"},{"id":"v2","role":"voice"},{"id":"b","role":"bg"}],
+          "line":[{"start":1100,"value":"夢 を see (ah)"},{"start":3100,"value":"plain"},{"start":5100,"value":"you"}],
+          "cueLine":[
+           {"index":0,"start":1100,"end":3000,"value":"夢 を see","agentId":"v1","cue":[
+            {"start":1100,"end":1500,"byteStart":0,"byteEnd":2,"value":"夢"},
+            {"start":1500,"end":2000,"byteStart":4,"byteEnd":6,"value":"を"},
+            {"start":2000,"end":2600,"byteStart":8,"byteEnd":10,"value":"see"}]},
+           {"index":0,"start":1100,"end":3000,"value":"(ah)","agentId":"b","cue":[{"start":2600,"end":3000,"byteStart":0,"byteEnd":3,"value":"(ah)"}]},
+           {"index":2,"start":5100,"value":"you","agentId":"v2","cue":[{"start":5100,"byteStart":0,"byteEnd":2,"value":"you"}]}]}]}
+        """#
+        let setup = try await connect(["getLyricsBySongId": answer])
+        let lines = try #require(try await setup.source.run(.lyrics, with: \.lyrics) {
+            try await $0.lyrics(for: LyricsQuery(trackID: "1", title: "", artist: ""))
+        }).lines
+        #expect(lines.map(\.text) == ["夢 を see", "plain", "you"])
+        #expect(lines.map(\.start) == [1000, 3000, 5000])
+        #expect(lines[0].words == [.init(start: 1000, end: 1400, text: "夢 "), .init(start: 1400, end: 1900, text: "を "), .init(start: 1900, end: 2500, text: "see")])
+        #expect(lines[0].background.map(\.text) == ["(ah)"] && lines[0].end == 2900)
+        #expect(lines[1].words.isEmpty)
+        #expect(lines[2].words == [.init(start: 5000, end: nil, text: "you")] && lines.map(\.isOtherSinger) == [false, false, true])
+    }
+
     @Test func playlistsKeepRepeatsAndSayWhoMayEdit() async throws {
         let setup = try await connect([
             "getPlaylists": #""playlists":{"playlist":[{"id":"a","name":"Mine","owner":"ann & bob+1"},{"id":"b","name":"Theirs","owner":"eve"},{"id":"c","name":"Smart","owner":"ann & bob+1","readonly":true}]}"#,

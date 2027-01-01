@@ -52,8 +52,18 @@ enum Subsonic {
     struct Playlists: Decodable { var playlist: Many<Playlist>? }
 
     struct LyricsList: Decodable {
-        struct Lyrics: Decodable { var synced: Bool?; var offset: Double?; var line: Many<Line>? }
+        struct Lyrics: Decodable {
+            var kind: String?; var synced: Bool?; var offset: Double?; var line: Many<Line>?
+            var agents: Many<Agent>?; var cueLine: Many<CueLine>?
+        }
         struct Line: Decodable { var start: Double?; var value: String? }
+        struct Agent: Decodable { var id: String; var role: String? }
+        /// The words one singer has in the line at `index`.
+        struct CueLine: Decodable {
+            var index: Int; var start: Double?; var end: Double?; var value: String?; var agentId: String?; var cue: Many<Cue>?
+        }
+        /// `byteStart` counts in the UTF-8 of the line's `value`.
+        struct Cue: Decodable { var start: Double; var end: Double?; var byteStart: Int?; var value: String? }
         var structuredLyrics: Many<Lyrics>?
     }
 

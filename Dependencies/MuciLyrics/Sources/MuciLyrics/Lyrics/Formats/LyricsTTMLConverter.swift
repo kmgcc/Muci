@@ -103,6 +103,22 @@ public nonisolated enum LyricsTTMLConverter {
         return candidate
     }
 
+    /// Lyrics that came as data, already timed by the word: kept as they are.
+    @concurrent public static func ttml(from document: LyricsDocument) async throws -> String {
+        guard !document.groups.isEmpty else { throw LyricsConversionError.noLyricLines }
+        let text = try exported(document)
+        if let message = LyricsFormatSupport.validateTTML(text).message { throw LyricsConversionError.invalidTTML(message) }
+        return text
+    }
+
+    private static func exported(_ document: LyricsDocument) throws -> String {
+        try LyricsExporter().export(
+            markingSingleTimedWords(in: document),
+            as: .ttml,
+            options: .init(defaultTranslationLanguage: "zh-CN", includeMetadata: false)
+        ).text
+    }
+
     private static func converted(
         _ text: String,
         format: LyricsFormat,
@@ -121,11 +137,7 @@ public nonisolated enum LyricsTTMLConverter {
             throw LyricsConversionError.instrumentalPlaceholder
         }
         guard !result.document.groups.isEmpty else { throw LyricsConversionError.noLyricLines }
-        return try LyricsExporter().export(
-            markingSingleTimedWords(in: result.document),
-            as: .ttml,
-            options: .init(defaultTranslationLanguage: "zh-CN", includeMetadata: false)
-        ).text
+        return try exported(result.document)
     }
 
     /// The LRC parser reads `[00:01.00]Yeah[00:02.00]` as a line without word timing, as it is in a

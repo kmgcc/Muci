@@ -45,6 +45,21 @@ import Testing
         #expect(try #require(try f.store.enrichmentTrack(b)).lyricsCleared)
     }
 
+    @Test func aServerMayImproveItsOwnLyrics() async throws {
+        let f = try Fixture()
+        let id = try await f.track("A")
+        func fill(_ text: String, from provider: String) async throws -> EnrichmentOutcome {
+            try await f.store.fillLyrics(id, format: .ttml, text: text, source: .network(provider: provider, at: 5), replacingEarlier: true)
+        }
+        #expect(try await fill("lines", from: "NAS") == .written)
+        #expect(try await fill("lines", from: "NAS") == .unneeded)
+        #expect(try await fill("other", from: "ldc") == .unneeded)
+        #expect(try await fill("words", from: "NAS") == .written)
+        #expect(try f.store.nowPlayingTrack(id).value?.lyrics.map(\.text) == ["words"])
+        try await f.store.setLyrics(id, format: .ttml, text: "mine", source: .user(at: 6))
+        #expect(try await fill("more", from: "NAS") == .unneeded)
+    }
+
     @Test func aScanIsDoneUntilTheSongIsRenamed() async throws {
         let f = try Fixture()
         let id = try await f.track("T", artist: "A", album: "Al")

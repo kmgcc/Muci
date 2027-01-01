@@ -169,9 +169,11 @@ public struct LyricsQuery: Sendable, Equatable {
 public struct SourceLyrics: Sendable, Equatable {
     public struct Word: Sendable, Equatable {
         public var start: Int64
-        public var end: Int64
+        /// `nil`: until the next word.
+        public var end: Int64?
+        /// With the space that follows it.
         public var text: String
-        public init(start: Int64, end: Int64, text: String) {
+        public init(start: Int64, end: Int64?, text: String) {
             self.start = start
             self.end = end
             self.text = text
@@ -182,7 +184,12 @@ public struct SourceLyrics: Sendable, Equatable {
         public var start: Int64?
         public var end: Int64?
         public var text: String
+        /// Empty when only the line has a time.
         public var words: [Word] = []
+        /// Sung behind the line, as in brackets.
+        public var background: [Word] = []
+        /// Sung by someone other than the main singer.
+        public var isOtherSinger = false
         public init(start: Int64?, text: String) {
             self.start = start
             self.text = text
