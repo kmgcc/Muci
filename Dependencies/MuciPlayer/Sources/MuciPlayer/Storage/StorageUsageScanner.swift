@@ -60,7 +60,8 @@ public nonisolated enum StorageUsageScanner {
         report.bytes[.libraryContent, default: 0] += max(0, library.allocated - music - backups)
         report.bytes[.indexes, default: 0] += allocatedSize(of: areas.derived)
         report.bytes[.externalMusic] = areas.externalAudioBytes
-        report.bytes[.onlineCache, default: 0] += sizeOutsideLibraries(of: AppStorageLocations.networkCacheURL)
+        // The songs playing now are in use: cleaning leaves them, and they grow as they arrive.
+        report.bytes[.onlineCache, default: 0] += max(0, sizeOutsideLibraries(of: AppStorageLocations.networkCacheURL) - allocatedSize(of: RemoteAudioFiles.shared.arriving))
         report.bytes[.appData] = AppStorageLocations.appDataURLs.reduce(0) { $0 + sizeOutsideLibraries(of: $1) }
         report.volumeAvailableBytes = volumeAvailableBytes(at: areas.library)
         return report

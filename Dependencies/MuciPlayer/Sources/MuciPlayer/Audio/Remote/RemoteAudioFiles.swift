@@ -48,7 +48,8 @@ public nonisolated final class RemoteAudioFiles: @unchecked Sendable {
         URL.cachesDirectory.appending(path: Bundle.main.bundleIdentifier ?? "kmgccc.player").appending(path: "RemoteAudio")
     }
 
-    private var arriving: URL { folder.appending(path: "Arriving") }
+    /// Songs open for playback; each is cached or removed when it closes.
+    var arriving: URL { folder.appending(path: "Arriving") }
     private var cache: URL { folder.appending(path: "Songs") }
 
     /// Song IDs are the server's own words, so the file is named by a digest.
