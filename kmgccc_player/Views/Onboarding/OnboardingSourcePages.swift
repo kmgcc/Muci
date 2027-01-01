@@ -71,7 +71,7 @@ private extension OnboardingSource {
 
     var detail: String {
         switch self {
-        case .muci: MusicServers.areOffered ? "播放本地与云端的音乐，建立自己的资料库。" : "将这台 Mac 上的音乐收入资料库。"
+        case .muci: MusicServers.areOffered ? "播放本地与云端音乐，也能连接自己的音乐服务器。" : "将这台 Mac 上的音乐收入资料库。"
         case .appleMusic: "与“音乐”App 正在播放的歌曲同步。"
         case .otherPlayers: "部分播放器的功能与显示效果可能受限。"
         }
