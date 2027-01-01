@@ -167,13 +167,12 @@ extension LibraryStore {
     func albums(_ db: Database, sortedBy sort: AlbumSort, ascending: Bool) throws -> [AlbumRow] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT a.id, a.display_title, a.artist_display, a.primary_artist_canonical_name, a.title_sort, a.artist_sort, a.year,
-                   coalesce(a.updated_at, a.created_at) AS updated, \(Self.aggregateColumns),
+                   coalesce(a.updated_at, a.created_at) AS updated, \(Self.aggregateColumns(hiding: Self.isMergedInAlbum)),
                    EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS linked,
                    (SELECT resource_hash FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS art,
                    cp.position
             FROM album a JOIN track t ON t.album_id = a.id LEFT JOIN track_stats s ON s.track_id = t.id
             LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allAlbums' AND cp.scope_id = '' AND cp.item_id = a.id
-            WHERE NOT \(Self.isMergedInAlbum)
             GROUP BY a.id
             """)
         let fallback = try Self.trackArtwork(db, albumIDs: rows.filter { !($0["linked"] as Bool) }.map { $0["id"] })
@@ -207,15 +206,15 @@ extension LibraryStore {
     }
 
     func artists(_ db: Database, sortedBy sort: ArtistSort, ascending: Bool) throws -> [ArtistRow] {
+        let merged = Self.isMergedForArtist("ar.id")
         let rows = try Row.fetchAll(db, sql: """
             SELECT ar.id, ar.display_name, ar.sort_name, coalesce(ar.updated_at, ar.created_at) AS updated,
-                   count(DISTINCT t.album_id) AS albums, \(Self.aggregateColumns),
+                   count(DISTINCT t.album_id) FILTER (WHERE NOT \(merged)) AS albums, \(Self.aggregateColumns(hiding: merged)),
                    (SELECT resource_hash FROM resource_link WHERE owner_type = 'artist' AND owner_id = ar.id AND role = 'artwork') AS art,
                    cp.position
             FROM artist ar JOIN (SELECT DISTINCT artist_id, track_id FROM track_artist) ta ON ta.artist_id = ar.id
             JOIN track t ON t.id = ta.track_id LEFT JOIN track_stats s ON s.track_id = t.id
             LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allArtists' AND cp.scope_id = '' AND cp.item_id = ar.id
-            WHERE NOT \(Self.isMergedForArtist("ar.id"))
             GROUP BY ar.id
             """)
         let placeholders = try self.artistPlaceholderArtwork(db, artistIDs: rows.filter { ($0["art"] as String?) == nil }.map { $0["id"] })
@@ -245,7 +244,7 @@ extension LibraryStore {
 
     func playlists(_ db: Database, sortedBy sort: PlaylistSort, ascending: Bool) throws -> [PlaylistRow] {
         let rows = try Row.fetchAll(db, sql: """
-            SELECT p.id, p.name, p.description, p.created_at, p.artwork_mode, \(Self.aggregateColumns),
+            SELECT p.id, p.name, p.description, p.created_at, p.artwork_mode, \(Self.aggregateColumns()),
                    \(Self.playlistArtworkColumns), \(Self.playlistServerColumns),
                    cp.position
             FROM playlist p LEFT JOIN playlist_entry pe ON pe.playlist_id = p.id LEFT JOIN track t ON t.id = pe.track_id
@@ -398,13 +397,17 @@ extension LibraryStore {
 
     /// Track count, duration and the play and preference totals over `t` / `s`.
     /// A track has preference data when it was played, scored or liked.
-    private static let aggregateColumns = """
-        count(t.id) AS n, coalesce(sum(t.duration_ms), 0) AS d,
+    /// `merged`: songs shown by another one of their recording. They add what
+    /// was heard of them, and are neither counted nor timed again.
+    private static func aggregateColumns(hiding merged: String = "false") -> String {
+        """
+        count(t.id) FILTER (WHERE NOT \(merged)) AS n, coalesce(sum(t.duration_ms) FILTER (WHERE NOT \(merged)), 0) AS d,
         coalesce(sum(max(coalesce(s.play_count, 0), 0)), 0) AS plays,
         coalesce(max(coalesce(s.play_count, 0) > 0), 0) AS has_plays,
         coalesce(sum(coalesce(s.preference_score, 0)), 0) AS pref,
         coalesce(max(coalesce(s.play_count, 0) > 0 OR coalesce(s.preference_score, 0) != 0 OR coalesce(s.like_state, 'none') != 'none'), 0) AS has_pref
         """
+    }
 
     private static func plays(_ row: Row) -> AggregateMetric {
         AggregateMetric(value: Double(row["plays"] as Int64), hasData: row["has_plays"])

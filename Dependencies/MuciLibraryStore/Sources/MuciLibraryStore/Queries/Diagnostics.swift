@@ -9,8 +9,10 @@ public struct LibrarySummary: Sendable, Equatable {
         public var count: Int
     }
 
+    /// A recording counts once, as in the lists, whatever number of versions it has.
     public var tracks = 0
     /// Songs by file availability: available, missing, volumeUnavailable, permissionDenied…
+    /// One that another version can stand in for is available.
     public var states: [String: Int] = [:]
     public var durationMs: Int64 = 0
     /// Each file once, whatever number of songs share it.
@@ -55,8 +57,11 @@ extension LibraryStore {
     public func librarySummary() throws -> Snapshot<LibrarySummary> {
         try snapshot { db in
             var summary = LibrarySummary()
-            for row in try Row.fetchAll(db, sql: "SELECT availability, count(*) AS n, coalesce(sum(duration_ms), 0) AS ms FROM track GROUP BY availability") {
-                summary.states[row["availability"]] = row["n"]
+            for row in try Row.fetchAll(db, sql: """
+                SELECT CASE WHEN \(Self.isPlayable) THEN 'available' ELSE t.availability END AS state, count(*) AS n, coalesce(sum(t.duration_ms), 0) AS ms
+                FROM track t WHERE t.id NOT IN (\(Self.mergedTracks)) GROUP BY state
+                """) {
+                summary.states[row["state"]] = row["n"]
                 summary.tracks += row["n"]
                 summary.durationMs += row["ms"]
             }
@@ -67,7 +72,8 @@ extension LibraryStore {
             for row in try Row.fetchAll(db, sql: """
                 SELECT m.original_file_name, ml.managed_path, ml.relative_path, ml.last_known_path, m.codec, count(*) AS n
                 FROM track t JOIN media_asset m ON m.id = t.media_asset_id
-                LEFT JOIN media_location ml ON ml.media_asset_id = m.id AND ml.is_primary = 1 GROUP BY m.id
+                LEFT JOIN media_location ml ON ml.media_asset_id = m.id AND ml.is_primary = 1
+                WHERE t.id NOT IN (\(Self.mergedTracks)) GROUP BY m.id
                 """) {
                 let path: String = row["managed_path"] ?? row["relative_path"] ?? row["last_known_path"] ?? row["original_file_name"]
                 let ext = (path as NSString).pathExtension.lowercased()

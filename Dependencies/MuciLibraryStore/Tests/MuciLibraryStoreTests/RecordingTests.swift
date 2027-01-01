@@ -100,6 +100,36 @@ import Testing
         #expect(try store.trackIDs(scope: .all, sort: .title).value == [id(store, "1")])
     }
 
+    @Test func theOverviewCountsARecordingOnce() async throws {
+        let store = try await make([remote("1", "One"), remote("2", "Two", format: "mp3", kbps: 320)])
+        try await addLocal(store, "here", like: "1", availability: "missing")
+        #expect(try store.librarySummary().value.tracks == 3)
+        try await store.linkRecording(["here", id(store, "1")])
+        let summary = try store.librarySummary().value
+        #expect(summary.tracks == 2 && summary.durationMs == 120_000)
+        #expect(summary.playable == 2 && summary.missing == 0, "the server's copy stands in for the missing file")
+        #expect(summary.formats.reduce(0) { $0 + $1.count } == 2)
+        #expect(try store.counts(scope: .all).value.count == summary.tracks, "the same as the list")
+    }
+
+    @Test func albumsAndArtistsAddUpEveryVersionsPlays() async throws {
+        let store = try await make([remote("1", "One"), remote("2", "Two"), remote("other", "One", album: "Best of")])
+        try await addLocal(store, "here", like: "1")
+        let one = try id(store, "1"), two = try id(store, "2"), other = try id(store, "other")
+        try await store.linkRecording(["here", one, other])
+        for (song, plays) in [("here", 3), (one, 4), (two, 1), (other, 2)] {
+            try await store.updateStats([song]) { _, stats in stats.playCount = plays }
+        }
+        let albums = try store.albums(sortedBy: .title, ascending: true).value
+        let record = try #require(albums.first { $0.title == "Record" }), best = try #require(albums.first { $0.title == "Best of" })
+        #expect(record.trackCount == 2 && record.durationMs == 120_000)
+        #expect(record.plays == AggregateMetric(value: 8, hasData: true), "both copies of One, and Two")
+        #expect(best.trackCount == 1 && best.plays.value == 2, "the version on another album counts there")
+        let artist = try #require(try store.artists(sortedBy: .name, ascending: true).value.first { $0.name == "A" })
+        #expect(artist.trackCount == 2 && artist.albumCount == 1 && artist.durationMs == 120_000)
+        #expect(artist.plays.value == 10)
+    }
+
     @Test func onlyIdenticalFilesAreLinkedUnasked() async throws {
         let store = try await make([remote("1", "One"), remote("2", "Two", bytes: 700), remote("3", "Three", bytes: 800, format: "mp3"),
                                     remote("4", "Four", bytes: 900)])
