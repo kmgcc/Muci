@@ -110,10 +110,11 @@ final class AudioVersionTests: XCTestCase {
     func testTimedLyricsBecomeLinesAndOthersAreLeftOut() async throws {
         let timed = SourceLyrics(lines: [.init(start: 61_250, text: "One"), .init(start: 3_600_000, text: "Two")])
         XCTAssertEqual(timed.lrc, "[01:01.250]One\n[60:00.000]Two")
-        XCTAssertNil(SourceLyrics(lines: [.init(start: nil, text: "One")]).lrc)
+        let untimed = try await SourceLyrics(lines: [.init(start: nil, text: "One")]).ttml()
+        XCTAssertNil(untimed)
         let short = SourceLyrics(lines: [.init(start: 1_000, text: "Hello there"), .init(start: 4_000, text: "Good night")])
-        let text = try await LyricsTTMLConverter.ttml(from: XCTUnwrap(short.lrc), options: .init(applyOffsetTag: false))
-        XCTAssertTrue(text.contains("Hello there"))
+        let text = try await short.ttml()
+        XCTAssertTrue(try XCTUnwrap(text).contains("Hello there"))
     }
 
     /// Two seconds of silence.

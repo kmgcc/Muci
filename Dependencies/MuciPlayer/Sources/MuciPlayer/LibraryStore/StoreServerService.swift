@@ -718,7 +718,7 @@ nonisolated extension SourceLyrics {
         }))
     }
 
-    private var lrc: String {
+    var lrc: String {
         lines.compactMap { line in
             line.start.map { String(format: "[%02d:%02d.%03d]", Int($0 / 60_000), Int($0 / 1000 % 60), Int($0 % 1000)) + line.text }
         }.joined(separator: "\n")
