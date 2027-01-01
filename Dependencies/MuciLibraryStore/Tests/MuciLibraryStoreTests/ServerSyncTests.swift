@@ -148,13 +148,13 @@ import Testing
         let row = try #require(try store.trackRows([id]).first)
         #expect(row.title == "晴天" && row.artist == "Mia、Noah" && row.album == "Sky" && row.durationMs == 200_900 && row.available)
         #expect(try store.librarySummary().value.tracks == 3)
-        #expect(try store.pool.read { try String.fetchAll($0, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ?", arguments: [playlist]) } == [id])
-        #expect(try store.pool.read { try String.fetchAll($0, sql: "SELECT credited_name FROM track_artist WHERE track_id = ? ORDER BY position", arguments: [id]) } == ["Mia", "Noah"])
+        #expect(try await store.pool.read { try String.fetchAll($0, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ?", arguments: [playlist]) } == [id])
+        #expect(try await store.pool.read { try String.fetchAll($0, sql: "SELECT credited_name FROM track_artist WHERE track_id = ? ORDER BY position", arguments: [id]) } == ["Mia", "Noah"])
         // What the server had not heard yet goes to the song it has now.
         #expect(try like(store, id) == .liked && store.pendingLikes("NAS").map(\.itemID) == ["new"])
         #expect(try store.pendingPlays("NAS").map(\.itemID) == ["new"])
         // Nothing is left of the old file, and the next reading changes nothing.
-        #expect(try store.pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM media_asset") } == 3)
+        #expect(try await store.pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM media_asset") } == 3)
         let sequence = try store.changeSeq()
         _ = try await store.putServerSongs([ServerSong(id: "new", title: "晴天", artists: ["Mia", "Noah"], album: "Sky", milliseconds: 200_900, bytes: 6)], server: "NAS")
         #expect(try store.changeSeq() == sequence)
