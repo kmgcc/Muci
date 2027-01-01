@@ -418,10 +418,13 @@ private struct StoreFolderContent: View {
             serverAction(item, state)
         }
         .task(id: item.id) {
-            // Whoever watches the page sees the server come back.
+            // Whoever watches the page sees the server come back. One that keeps
+            // breaking off is asked less often.
+            var pause = 10
             while !Task.isCancelled {
                 session.servers?.checkAgain(item.id)
-                try? await Task.sleep(for: .seconds(10))
+                try? await Task.sleep(for: .seconds(pause))
+                pause = session.servers?.states[item.id]?.problem == nil ? 10 : min(pause * 2, 60)
             }
         }
     }
