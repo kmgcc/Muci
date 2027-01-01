@@ -109,8 +109,8 @@ public final class StoreLibrarySession {
 
     public var capabilities: LibraryCapabilities { LibraryCapabilities(mode) }
 
-    /// Whether there are places of its own to browse: folders or servers.
-    public var hasMusicSources: Bool { capabilities.followsFolders || servers?.states.isEmpty == false }
+    /// Whether there are places of its own to browse, or to add: folders or servers.
+    public var hasMusicSources: Bool { capabilities.followsFolders || servers != nil }
 
     /// The library keeps its own copies; otherwise songs play in place.
     public var isManaged: Bool { mode == .managed }

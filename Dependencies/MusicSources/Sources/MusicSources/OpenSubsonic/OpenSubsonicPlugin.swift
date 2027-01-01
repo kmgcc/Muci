@@ -7,7 +7,7 @@ import PluginKit
 public struct OpenSubsonicPlugin: MuciPlugin {
     public let descriptor = PluginDescriptor(
         id: "opensubsonic", name: "OpenSubsonic", version: "1.0.0", permissions: PluginPermissions(connection: true),
-        source: SourceDescription(place: .cloud, symbol: "server.rack", summary: "Navidrome 等支持 OpenSubsonic 的服务器",
+        source: SourceDescription(place: .cloud, symbol: "server.rack", summary: "Navidrome 等自建音乐服务器",
                                   addressExample: "https://music.example.com")
     )
     public let authorizer: (any RequestAuthorizing)? = TokenAuthorizer()

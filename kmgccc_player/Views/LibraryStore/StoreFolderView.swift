@@ -409,12 +409,32 @@ private struct StoreFolderContent: View {
                 Text(item.server.displayName)
                     .font(.title3.weight(.semibold))
                     .lineLimit(1)
-                Text(serverDetail(item))
+                Text(state.problem == .pluginOff ? "插件已停用，在“设置”的“插件”中开启后可继续播放。" : serverDetail(item))
                     .font(.caption)
                     .foregroundStyle(state.problem == nil ? Color.secondary : Color.orange)
                     .lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            serverAction(item, state)
+        }
+        .task(id: item.id) {
+            // Whoever watches the page sees the server come back.
+            while !Task.isCancelled {
+                session.servers?.checkAgain(item.id)
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func serverAction(_ item: ServerOverview, _ state: StoreServerService.State) -> some View {
+        if state.problem == .pluginOff {
+            Button("前往设置") { uiState.requestSettingsNavigation(category: .plugins, anchor: "plugins.installed") }
+                .buttonStyle(AppPanelButtonStyle())
+        } else if state.problem != nil, !state.isBusy {
+            Button("重试") { session.servers?.refresh(item.id, readsSongs: true) }
+                .buttonStyle(AppPanelButtonStyle())
+        } else {
             Button {
                 session.servers?.refresh(item.id, readsSongs: true)
             } label: {
@@ -431,7 +451,7 @@ private struct StoreFolderContent: View {
             .contentShape(Circle())
             .help("更新歌曲列表")
             .accessibilityLabel("更新歌曲列表")
-            .disabled(state.isBusy || state.problem == .pluginOff)
+            .disabled(state.isBusy)
         }
     }
 
@@ -865,6 +885,14 @@ private struct StoreFolderContent: View {
         }
     }
 
+    private var emptyText: String {
+        switch page.selection {
+        case .server(_, .downloaded): "还没有下载歌曲。在歌曲、专辑或播放列表的右键菜单中选择“下载”，断开网络后也能播放。"
+        case .server(_, .gone): "没有已删除的歌曲"
+        default: "这个位置目前没有歌曲"
+        }
+    }
+
     private func trackSection(_ source: SourceRow?) -> some View {
         let tracks = page.visibleTracks
         return VStack(alignment: .leading, spacing: 9) {
@@ -885,7 +913,7 @@ private struct StoreFolderContent: View {
             }
             serverPartNote(tracks)
             if tracks.isEmpty {
-                Text(page.isSearching ? "没有匹配的歌曲" : "这个位置目前没有歌曲")
+                Text(page.isSearching ? "没有匹配的歌曲" : emptyText)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 20)
             } else {
@@ -908,7 +936,7 @@ private struct StoreFolderContent: View {
                     .accessibilityLabel(page.serverID == nil ? "找不到文件" : "服务器上已没有这首歌")
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title.isEmpty ? "未命名歌曲" : track.title)
+                Text(track.title.isEmpty ? "未知歌曲" : track.title)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(track.artist.isEmpty ? "未知艺人" : track.artist)

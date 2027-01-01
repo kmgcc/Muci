@@ -46,8 +46,9 @@ struct StoreServerRows: View {
         ) { server in
             Button("移除来源", role: .destructive) { remove(server) }
             Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("其中的歌曲和播放列表将从资料库移除，已下载的文件和在 Muci 中修改的歌曲信息一并删除。服务器上的内容保留。")
+        } message: { server in
+            let isDownloading = appSession.storeSession?.downloads?.waiting.contains { $0.serverID == server.id } == true
+            Text("其中的歌曲和播放列表将从资料库移除，已下载的文件和在 Muci 中修改的歌曲信息一并删除\(isDownloading ? "，进行中的下载随之取消" : "")。服务器上的内容保留。")
         }
     }
 
