@@ -291,6 +291,8 @@ struct StoreDetailHeaderView: View {
                 }
                 .help("下载")
                 .accessibilityLabel("下载")
+            } else if !downloadOffer.remove.isEmpty, !downloadOffer.isFollowed {
+                HeaderDownloadedMark(colorScheme: colorScheme, buttonHeight: buttonHeight)
             }
         }
     }

@@ -191,6 +191,28 @@ struct HeaderDownloadProgress: View {
     }
 }
 
+/// The page's songs are all downloaded; stays in place of the download button.
+struct HeaderDownloadedMark: View {
+    @Environment(\.libraryPresentedAccentColor) private var presentedAccentColor
+
+    let colorScheme: ColorScheme
+    let buttonHeight: CGFloat
+
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(presentedAccentColor.opacity(colorScheme == .dark ? 0.96 : 0.88))
+            .frame(width: buttonHeight, height: buttonHeight)
+            .modifier(HeaderCircleGlass(colorScheme: colorScheme))
+            .accessibilityElement()
+            .accessibilityLabel("已下载")
+            .help("已下载")
+            .transaction { transaction in
+                transaction.animation = nil
+            }
+    }
+}
+
 /// Only the play button is filled with the page's color.
 private struct HeaderCircleGlass: ViewModifier {
     let colorScheme: ColorScheme
