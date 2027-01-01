@@ -131,6 +131,61 @@ import Testing
         #expect(kept.trackID == nil && kept.details.remote == RemoteItem(serverID: "NAS", itemID: "1"))
     }
 
+    // MARK: Songs under a new ID
+
+    @Test func aSongWhoseNameWasCorrectedOnTheServerStaysTheSame() async throws {
+        let store = try await library(2)
+        _ = try await store.putServerSongs([ServerSong(id: "old", title: "晴天 - Mia", milliseconds: 200_000, bytes: 5)], server: "NAS")
+        try await store.finishServerCatalog("NAS", listed: ["1", "2", "old"])
+        let id = try track(store, "old")
+        try await store.setLike([id], .liked)
+        let playlist = try await store.createPlaylist(name: "P", trackIDs: [id])
+        try await store.recordPlaybackEvent(PlaybackEventInput(trackID: id, playedAt: 1000, playedMs: 150_000, durationMs: 200_000, outcome: "completed"))
+
+        _ = try await store.putServerSongs([ServerSong(id: "new", title: "晴天", artists: ["Mia", "Noah"], album: "Sky", milliseconds: 200_900, bytes: 6)], server: "NAS")
+        try await store.finishServerCatalog("NAS", listed: ["1", "2", "new"])
+        #expect(try track(store, "new") == id)
+        let row = try #require(try store.trackRows([id]).first)
+        #expect(row.title == "晴天" && row.artist == "Mia、Noah" && row.album == "Sky" && row.durationMs == 200_900 && row.available)
+        #expect(try store.librarySummary().value.tracks == 3)
+        #expect(try store.pool.read { try String.fetchAll($0, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ?", arguments: [playlist]) } == [id])
+        #expect(try store.pool.read { try String.fetchAll($0, sql: "SELECT credited_name FROM track_artist WHERE track_id = ? ORDER BY position", arguments: [id]) } == ["Mia", "Noah"])
+        // What the server had not heard yet goes to the song it has now.
+        #expect(try like(store, id) == .liked && store.pendingLikes("NAS").map(\.itemID) == ["new"])
+        #expect(try store.pendingPlays("NAS").map(\.itemID) == ["new"])
+        // Nothing is left of the old file, and the next reading changes nothing.
+        #expect(try store.pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM media_asset") } == 3)
+        let sequence = try store.changeSeq()
+        _ = try await store.putServerSongs([ServerSong(id: "new", title: "晴天", artists: ["Mia", "Noah"], album: "Sky", milliseconds: 200_900, bytes: 6)], server: "NAS")
+        #expect(try store.changeSeq() == sequence)
+    }
+
+    private func renamed(_ id: String, _ title: String, _ artist: String?, _ ms: Int64 = 200_000) -> RenamedSong? {
+        RenamedSong(id: id, asset: id, item: id, milliseconds: ms, title: title, artist: artist)
+    }
+
+    @Test(arguments: [
+        ("Blue Sky", "A", "blue sky！", "A", true),
+        ("Blue Sky - Mia", nil, "Blue Sky", "Mia", true),
+        ("Mia - Blue Sky", "[Unknown Artist]", "Blue Sky", "Mia", true),
+        ("Blue Sky", "Mia", "Blue Sky", "Noah", false),
+        ("Blue Sky", "Mia", "Blue Sky (Live)", "Mia", false),
+        ("Blue Sky", "Mia", "Blue", "Mia", false),
+        ("Blue Sky - Mia", nil, "Blue Sky", "Noah", false),
+    ])
+    func onlyNearlyTheSameNameIsTheSameSong(_ old: String, _ oldArtist: String?, _ new: String, _ newArtist: String?, _ isSame: Bool) throws {
+        let (a, b) = (try #require(renamed("a", old, oldArtist)), try #require(renamed("b", new, newArtist)))
+        #expect(a.isRenamed(b) == isSame && b.isRenamed(a) == isSame)
+    }
+
+    @Test func aSongWithTwoCandidatesIsNotGuessed() throws {
+        let old = try #require(renamed("old", "One", "A")), new = try #require(renamed("new", "One", "A", 201_999)), far = try #require(renamed("far", "One", "A", 202_001))
+        #expect(RenamedSong.pairs([old], [new, far]).map { $0.1.id } == ["new"])
+        #expect(RenamedSong.pairs([old], [new, try #require(renamed("other", "One", "A"))]).isEmpty)
+        #expect(RenamedSong.pairs([old, try #require(renamed("second", "One", "A"))], [new]).isEmpty)
+        #expect(renamed("x", "？！", "A") == nil && renamed("x", "One", "A", 0) == nil)
+    }
+
     @Test func aSongThatLeftTheServerStaysLiked() async throws {
         let store = try await library()
         let one = try track(store, "1")

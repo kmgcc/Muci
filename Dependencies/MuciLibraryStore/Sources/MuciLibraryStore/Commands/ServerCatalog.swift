@@ -165,13 +165,18 @@ extension LibraryStore {
     /// are so many that the server is more likely missing a disk.
     public func finishServerCatalog(_ server: String, listed: Set<String>, removesGone: Bool = false) async throws {
         _ = try await perform { db, context in
+            let readBefore = try Int64.fetchOne(db, sql: "SELECT indexed_at FROM server WHERE id = ?", arguments: [server])
             try db.execute(sql: "UPDATE server SET indexed_at = ? WHERE id = ?", arguments: [context.now, server])
             guard db.changesCount > 0 else { throw CommandError.notFound(server) }
             context.batch.sources.insert(server)
             guard !listed.isEmpty else { return }
             let goneBefore = removesGone ? try Self.goneSongs(db, server: server) : []
-            let gone = try Row.fetchAll(db, sql: "SELECT media_asset_id, remote_item_id FROM media_location WHERE server_id = ? AND availability = 'available'",
+            var gone = try Row.fetchAll(db, sql: "SELECT media_asset_id, remote_item_id FROM media_location WHERE server_id = ? AND availability = 'available'",
                                         arguments: [server]).filter { !listed.contains($0["remote_item_id"]) }.map { $0["media_asset_id"] as String }
+            if let readBefore, !gone.isEmpty {
+                let returned = try self.followRenamed(db, gone: gone, server: server, since: readBefore, context: &context)
+                gone.removeAll { returned.contains($0) }
+            }
             try Self.setServerAvailability(db, "missing", assets: gone, context: &context)
             guard !goneBefore.isEmpty, goneBefore.count <= max(Self.goneAtOnce, listed.count) else { return }
             try self.removeTracks(db, goneBefore, ignoring: false, context: &context)
@@ -179,6 +184,78 @@ extension LibraryStore {
     }
 
     private static let goneAtOnce = 20
+
+    // MARK: Songs under a new ID
+
+    /// A server may give a song another ID once its tags are corrected. When
+    /// one song left and one came with the same length and nearly the same
+    /// name, the library's song goes on with the new file and keeps its
+    /// plays, playlists, lyrics and everything else. Returns the files it let go.
+    private func followRenamed(_ db: Database, gone: [String], server: String, since: Int64, context: inout CommandContext) throws -> Set<String> {
+        // The server's own names, not what the user made of them.
+        func songs(_ condition: String, _ arguments: StatementArguments) throws -> [RenamedSong] {
+            try Row.fetchAll(db, sql: """
+                SELECT t.id, t.media_asset_id, t.duration_ms, ml.remote_item_id,
+                  (SELECT value FROM metadata_value WHERE entity_type = 'track' AND entity_id = t.id AND field = 'title' AND origin = 'embedded' AND provider = ml.server_id) AS title,
+                  (SELECT value FROM metadata_value WHERE entity_type = 'track' AND entity_id = t.id AND field = 'artist' AND origin = 'embedded' AND provider = ml.server_id) AS artist
+                FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id WHERE \(condition)
+                """, arguments: arguments).compactMap { RenamedSong($0) }
+        }
+        let old = try songs("ml.media_asset_id IN (SELECT value FROM json_each(?))", [EffectiveMetadata.jsonArray(gone)])
+        // Songs the user has already done something with stay as they are.
+        let new = try songs("""
+            ml.server_id = ? AND ml.availability = 'available' AND t.added_at >= ? AND ml.media_asset_id NOT IN (SELECT value FROM json_each(?))
+              AND NOT EXISTS (SELECT 1 FROM playlist_entry WHERE track_id = t.id)
+              AND NOT EXISTS (SELECT 1 FROM playback_event WHERE track_id = t.id)
+              AND NOT EXISTS (SELECT 1 FROM track_stats WHERE track_id = t.id AND like_state != 'none')
+              AND NOT EXISTS (SELECT 1 FROM metadata_value WHERE entity_type = 'track' AND entity_id = t.id AND selected_by = 'user')
+              AND NOT EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'track' AND owner_id = t.id AND selected_by = 'user')
+            """, [server, since, EffectiveMetadata.jsonArray(gone)])
+        guard !old.isEmpty, !new.isEmpty else { return [] }
+        var returned: Set<String> = []
+        for (song, next) in RenamedSong.pairs(old, new) {
+            try follow(db, song, to: next, server: server, context: &context)
+            returned.insert(song.asset)
+        }
+        return returned
+    }
+
+    private func follow(_ db: Database, _ song: RenamedSong, to next: RenamedSong, server: String, context: inout CommandContext) throws {
+        // What waits for the server, or was agreed with it, goes by the new ID.
+        // Whether the server still has the like is asked anew.
+        try db.execute(sql: "UPDATE OR REPLACE server_like SET remote_item_id = ?, liked = NULL WHERE server_id = ? AND remote_item_id = ?",
+                       arguments: [next.item, server, song.item])
+        for table in ["server_play", "server_download"] {
+            try db.execute(sql: "UPDATE OR REPLACE \(table) SET remote_item_id = ? WHERE server_id = ? AND remote_item_id = ?",
+                           arguments: [next.item, server, song.item])
+        }
+        for list in ["items", "shown"] {
+            try db.execute(sql: """
+                UPDATE server_playlist SET \(list) = (
+                  SELECT json_group_array(item) FROM (SELECT CASE value WHEN ?1 THEN ?2 ELSE value END AS item FROM json_each(\(list)) ORDER BY key))
+                WHERE server_id = ?3 AND EXISTS (SELECT 1 FROM json_each(\(list)) WHERE value = ?1)
+                """, arguments: [song.item, next.item, server])
+        }
+
+        // The two change files; the new entry then leaves with the old one.
+        try db.execute(sql: "UPDATE track SET media_asset_id = ?, duration_ms = ?, updated_seq = ? WHERE id = ?",
+                       arguments: [next.asset, next.milliseconds, context.seq, song.id])
+        try db.execute(sql: "UPDATE track SET media_asset_id = ? WHERE id = ?", arguments: [song.asset, next.id])
+        context.trackUpdated(song.id, [.display])
+        context.batch.media.insert(song.id)
+
+        let embedded = "entity_type = 'track' AND entity_id = ? AND origin = 'embedded' AND provider = ?"
+        let fields = Set(try String.fetchAll(db, sql: "DELETE FROM metadata_value WHERE \(embedded) RETURNING field", arguments: [song.id, server]))
+            .union(try String.fetchAll(db, sql: "UPDATE metadata_value SET entity_id = ? WHERE \(embedded) RETURNING field", arguments: [song.id, next.id, server]))
+        let names = try String.fetchAll(db, sql: "SELECT credited_name FROM track_artist WHERE track_id = ? AND role = 'primary' ORDER BY position", arguments: [next.id])
+        let shown = "SELECT artist_display FROM track WHERE id = ?"
+        let before = try String.fetchOne(db, sql: shown, arguments: [song.id])
+        try applyTrackFields(db, ids: [song.id], touched: fields, context: &context)
+        // As with any change of the server's artists.
+        let after = try String.fetchOne(db, sql: shown, arguments: [song.id])
+        if after != before, after == names.joined(separator: "、") { try putCredits(db, trackID: song.id, names: names, context: &context) }
+        try removeTracks(db, [next.id], ignoring: false, context: &context)
+    }
 
     /// Takes a server out with all its songs and playlists. Their plays stay in the history.
     public func removeServer(_ id: String) async throws {
@@ -375,6 +452,66 @@ extension LibraryStore {
             """, arguments: [state, context.seq, list]) {
             context.trackUpdated(id, [.display])
             context.batch.media.insert(id)
+        }
+    }
+}
+
+/// A song that left its server's list, or one that came.
+struct RenamedSong {
+    static let durationToleranceMs: Int64 = 2_000
+
+    var id: String
+    var asset: String
+    var item: String
+    var milliseconds: Int64
+    private var title: String
+    /// Empty when the server does not know them.
+    private var artists: Set<String>
+
+    init?(_ row: Row) {
+        guard let title: String = row["title"] else { return nil }
+        self.init(id: row["id"], asset: row["media_asset_id"], item: row["remote_item_id"], milliseconds: row["duration_ms"], title: title, artist: row["artist"])
+    }
+
+    /// `nil`: there is nothing to tell it by.
+    init?(id: String, asset: String, item: String, milliseconds: Int64, title: String, artist: String?) {
+        self.title = Self.key(title)
+        guard milliseconds > 0, !self.title.isEmpty else { return nil }
+        self.id = id
+        self.asset = asset
+        self.item = item
+        self.milliseconds = milliseconds
+        artists = Set(LibraryText.artistComponents(artist).map { Self.key($0.canonicalName) }).subtracting(Self.unknownArtists)
+    }
+
+    private static let unknownArtists: Set<String> = ["", key(LibraryText.unknownArtist), "未知艺术家", "未知艺人", "unknownartist", "unknown"]
+
+    /// Letters and digits only, whatever their case or width.
+    private static func key(_ text: String) -> String {
+        LibraryText.comparisonKey(text).unicodeScalars.reduce(into: "") { if CharacterSet.alphanumerics.contains($1) { $0.unicodeScalars.append($1) } }
+    }
+
+    /// The same name, or one that merely has the artist added to it.
+    func isRenamed(_ other: RenamedSong) -> Bool {
+        guard abs(milliseconds - other.milliseconds) <= Self.durationToleranceMs,
+              artists.isEmpty || other.artists.isEmpty || !artists.isDisjoint(with: other.artists) else { return false }
+        if title == other.title { return true }
+        let (short, long) = title.count < other.title.count ? (title, other.title) : (other.title, title)
+        return artists.union(other.artists).contains { long == short + $0 || long == $0 + short }
+    }
+
+    /// Only songs that have no second candidate, on either side.
+    static func pairs(_ old: [RenamedSong], _ new: [RenamedSong]) -> [(RenamedSong, RenamedSong)] {
+        // By length, as a list may be thousands long.
+        let byLength = Dictionary(grouping: new.indices) { new[$0].milliseconds / durationToleranceMs }
+        let matches = old.map { song in
+            let slot = song.milliseconds / durationToleranceMs
+            return (slot - 1 ... slot + 1).flatMap { byLength[$0] ?? [] }.filter { song.isRenamed(new[$0]) }
+        }
+        let claims = matches.joined().reduce(into: [Int: Int]()) { $0[$1, default: 0] += 1 }
+        return zip(old, matches).compactMap { song, found in
+            guard found.count == 1, let only = found.first, claims[only] == 1 else { return nil }
+            return (song, new[only])
         }
     }
 }
