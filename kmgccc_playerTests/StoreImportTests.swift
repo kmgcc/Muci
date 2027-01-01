@@ -18,6 +18,10 @@ private nonisolated final class Shelf: @unchecked Sendable {
     private var isOnline = true
     private var likes: Set<String> = ["2"], plays: [String] = [], lists: [String: (name: String, songs: [String])] = ["r": ("Road", ["1", "2", "1"])]
     private var songs = ["1", "2", "3"], audio = Data()
+    /// Songs and playlists the server turns down.
+    private var refused: Set<String> = []
+    /// Songs on a page of the list, and whether the second page gets lost.
+    private var pageSize = 500, losesSecondPage = false
     /// Bumped with every change, as a server's time stamp would be.
     private var stamp = 0
 
@@ -27,6 +31,8 @@ private nonisolated final class Shelf: @unchecked Sendable {
     }
     func setSongs(_ ids: [String], audio data: Data? = nil) { lock.withLock { songs = ids; audio = data ?? audio } }
     func setOnline(_ on: Bool) { lock.withLock { isOnline = on } }
+    func refuse(_ ids: Set<String>) { lock.withLock { refused = ids } }
+    func setPages(of size: Int, losingSecond: Bool) { lock.withLock { pageSize = size; losesSecondPage = losingSecond } }
 
     func answer(_ request: TestServer.Request) -> TestServer.Reply {
         let parts = URLComponents(string: request.path), method = parts?.path.split(separator: "/").last.map(String.init) ?? ""
@@ -39,9 +45,15 @@ private nonisolated final class Shelf: @unchecked Sendable {
         }
         return lock.withLock {
             guard isOnline else { return .text(503, "text/plain", "away") }
+            if ["star", "unstar", "getPlaylist", "createPlaylist"].contains(method), refused.contains(one("id")) || refused.contains(one("name")) {
+                return .text(200, "application/json", #"{"subsonic-response":{"status":"failed","version":"1.16.1","type":"test","error":{"code":0,"message":"no"}}}"#)
+            }
             var body = ""
             switch method {
-            case "search3": body = #""searchResult3":{"song":[\#(one("songOffset") == "0" ? songs.map(song).joined(separator: ",") : "")]}"#
+            case "search3":
+                let offset = Int(one("songOffset")) ?? 0
+                if offset > 0, losesSecondPage { return .text(503, "text/plain", "away") }
+                body = #""searchResult3":{"song":[\#(songs.dropFirst(offset).prefix(pageSize).map(song).joined(separator: ","))]}"#
             case "stream": return songs.contains(one("id")) && !audio.isEmpty ? .file(audio) : .text(404, "text/plain", "")
             case "getStarred2": body = #""starred2":{"song":[\#(likes.sorted().map(song).joined(separator: ","))]}"#
             case "star": likes.insert(one("id"))
@@ -51,7 +63,7 @@ private nonisolated final class Shelf: @unchecked Sendable {
             case "getPlaylist": body = #""playlist":\#(list(one("id")))"#
             case "createPlaylist":
                 stamp += 1
-                let id = one("playlistId").isEmpty ? "new" : one("playlistId")
+                let id = !one("playlistId").isEmpty ? one("playlistId") : lists["new"] == nil ? "new" : "new\(stamp)"
                 lists[id] = (lists[id]?.name ?? one("name"), all("songId"))
                 body = #""playlist":\#(list(id))"#
             case "updatePlaylist":
@@ -237,6 +249,105 @@ final class StoreImportTests: XCTestCase {
         XCTAssertEqual(shelf.state.plays, ["3"])
         await service.stop()
         try? await service.remove(id)
+    }
+
+    /// The list breaks off after its first page, and the next connection, which
+    /// nobody asked for the list, reads all of it.
+    func testAListThatBrokeOffIsReadToItsEndLater() async throws {
+        let store = try await open(mode: "undecided"), shelf = Shelf()
+        shelf.setPages(of: 2, losingSecond: true)
+        let server = try await TestServer { request, _ in shelf.answer(request) }
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let service = StoreServerService(session: session, sources: sources, passwords: ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)"), plugins: MusicPlugins())
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        try await service.add(service.verify(record("me", [live]), password: "p"))
+        let id = try XCTUnwrap(store.servers().first?.id)
+        try await settled(service, [id])
+        XCTAssertEqual(service.states[id]?.problem, .unreachable)
+        XCTAssertEqual(try store.librarySummary().value.tracks, 2)
+
+        // It breaks off again: still not done, and still said so.
+        service.refresh(id, readsSongs: false)
+        try await settled(service, [id])
+        XCTAssertEqual(service.states[id]?.problem, .unreachable)
+
+        shelf.setPages(of: 2, losingSecond: false)
+        service.refresh(id, readsSongs: false, quietly: true)
+        try await eventually("the rest comes in") { try store.librarySummary().value.tracks == 3 }
+        try await settled(service, [id])
+        XCTAssertNil(service.states[id]?.problem)
+        XCTAssertNotNil(try store.serverOverviews().value.first?.indexedAt)
+
+        // Read a moment ago, it is left alone.
+        shelf.setSongs(["1", "2", "3", "4"])
+        service.refresh(id, readsSongs: false)
+        try await settled(service, [id])
+        XCTAssertEqual(try store.librarySummary().value.tracks, 3)
+        try? await service.remove(id)
+        await service.stop()
+    }
+
+    /// An App that stays open hears of new songs without being asked.
+    func testAnOldListIsReadAgainWithTheNextConnection() async throws {
+        let store = try await open(mode: "undecided"), shelf = Shelf()
+        let server = try await TestServer { request, _ in shelf.answer(request) }
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let service = StoreServerService(session: session, sources: sources, passwords: ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)"), plugins: MusicPlugins(), songsLast: .zero)
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        try await service.add(service.verify(record("me", [live]), password: "p"))
+        let id = try XCTUnwrap(store.servers().first?.id)
+        try await settled(service, [id])
+        XCTAssertEqual(try store.librarySummary().value.tracks, 3)
+        shelf.setSongs(["1", "2", "3", "4"])
+        service.refresh(id, readsSongs: false)
+        try await eventually("the new song comes in") { try store.librarySummary().value.tracks == 4 }
+        try? await service.remove(id)
+        await service.stop()
+    }
+
+    /// What the server turns down waits; everything else is exchanged.
+    func testOneRefusedSongOrPlaylistLeavesTheOthersToGoOn() async throws {
+        let store = try await open(mode: "undecided"), shelf = Shelf()
+        shelf.change { _, lists in lists["s"] = ("Sea", ["3"]) }
+        // "1" and "r" come first in their lists.
+        shelf.refuse(["1", "r", "Refused"])
+        let server = try await TestServer { request, _ in shelf.answer(request) }
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let service = StoreServerService(session: session, sources: sources, passwords: ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)"), plugins: MusicPlugins())
+        await service.start()
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        try await service.add(service.verify(record("me", [live]), password: "p"))
+        let id = try XCTUnwrap(store.servers().first?.id)
+        try await eventually("the other playlist comes in") { try store.linkedPlaylists(id).map(\.remoteID) == ["s"] }
+        func track(_ item: String) throws -> String {
+            try XCTUnwrap(store.trackRows(try store.trackIDs(matching: .all([]), orderedBy: [TrackOrdering(.title)]).value).first { $0.title == "Song \(item)" }?.id)
+        }
+        let (one, two, three) = (try track("1"), try track("2"), try track("3"))
+
+        try await store.setLike([one, three], .liked)
+        try await eventually("the other like is sent") { shelf.state.likes == ["2", "3"] }
+        XCTAssertEqual(try store.pendingLikes(id).map(\.itemID), ["1"])
+
+        _ = try await store.createPlaylist(name: "Refused", trackIDs: [two], server: id)
+        _ = try await store.createPlaylist(name: "Taken", trackIDs: [two], server: id)
+        try await eventually("the other playlist is made") { shelf.state.lists["new"]?.name == "Taken" }
+
+        // What changed there is read although a like has to wait.
+        shelf.change { likes, _ in likes.remove("2") }
+        service.refresh(id, readsSongs: true)
+        try await eventually("the change there arrives") { try store.trackStats([two])[two]?.like == LikeState.none }
+        XCTAssertEqual(try store.pendingLikes(id).map(\.itemID), ["1"])
+
+        // Taken after all, what waited arrives.
+        try await settled(service, [id])
+        shelf.refuse([])
+        service.refresh(id, readsSongs: false)
+        try await eventually("the like arrives") { shelf.state.likes == ["1", "3"] }
+        try await eventually("the playlists arrive") {
+            try store.linkedPlaylists(id).contains { $0.remoteID == "r" } && shelf.state.lists.values.contains { $0.name == "Refused" }
+        }
+        try? await service.remove(id)
+        await service.stop()
     }
 
     func testLikedAndChosenSongsAreDownloadedAndOutliveTheServersCopy() async throws {
