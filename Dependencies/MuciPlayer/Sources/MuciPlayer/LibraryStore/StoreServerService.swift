@@ -73,7 +73,7 @@ public final class StoreServerService {
         public var isBusy: Bool { isConnecting || songsRead != nil }
     }
 
-    /// The list is read again when a library opens, after this long.
+    /// The list is read again after this long, with the next connection.
     nonisolated static let refreshInterval: Duration = .seconds(6 * 3600)
     /// How often a server is asked for likes and playlists changed there.
     nonisolated static let exchangeInterval: Duration = .seconds(15 * 60)
@@ -90,6 +90,10 @@ public final class StoreServerService {
     @ObservationIgnored private let passwords: ServerPasswords
     @ObservationIgnored private let plugins: MusicPlugins
     @ObservationIgnored private var running: [String: Task<Void, Never>] = [:]
+    /// When each server's list of songs was last read to its end. Without an
+    /// entry it is still to be read, however often that has failed.
+    @ObservationIgnored private var songsReadAt: [String: Date] = [:]
+    @ObservationIgnored private let songsLast: Duration
     /// Covers on their way, beside everything else a server does.
     @ObservationIgnored private var covering: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var findingLyrics: [String: Task<Void, Never>] = [:]
@@ -106,8 +110,9 @@ public final class StoreServerService {
     @ObservationIgnored private var isStopped = false
 
     init(session: StoreLibrarySession, sources: RemoteSourceRegistry, passwords: ServerPasswords = ServerPasswords(),
-         plugins: MusicPlugins = .shared) {
+         plugins: MusicPlugins = .shared, songsLast: Duration = StoreServerService.refreshInterval) {
         self.session = session
+        self.songsLast = songsLast
         self.sources = sources
         self.passwords = passwords
         self.plugins = plugins
@@ -116,8 +121,8 @@ public final class StoreServerService {
     func start() async {
         guard let servers = try? await session?.read({ try $0.serverOverviews().value }), !isStopped else { return }
         for item in servers {
-            let age = item.indexedAt.map { Date.now.timeIntervalSince1970 - Double($0) / 1000 } ?? .infinity
-            connect(item.server, readsSongs: age > Double(Self.refreshInterval.components.seconds))
+            songsReadAt[item.id] = item.indexedAt.map { Date(timeIntervalSince1970: Double($0) / 1000) }
+            connect(item.server, readsSongs: false)
         }
         networkObserver = SystemConditionMonitor.shared.addObserver { [weak self] event in
             guard case .network = event, SystemConditionMonitor.shared.network.isAvailable else { return }
@@ -212,6 +217,7 @@ public final class StoreServerService {
         sources.disconnect(SourceInstanceID(id))
         RemoteAudioFiles.shared.drop(server: SourceInstanceID(id))
         states[id] = nil
+        songsReadAt[id] = nil
         await removePassword(id)
         await session.leaveEmptyPages()
     }
@@ -299,25 +305,38 @@ public final class StoreServerService {
 
     private func stopRetrying(_ id: String) { retrying.removeValue(forKey: id)?.task.cancel() }
 
-    /// Connects again and, if asked to, reads the list of songs. `quietly`:
-    /// what the listener sees changes only with the answer.
+    private func needsSongs(_ id: String) -> Bool {
+        songsReadAt[id].map { Date.now.timeIntervalSince($0) >= Double(songsLast.components.seconds) } ?? true
+    }
+
+    /// Connects again and reads the list of songs if asked to, if it is old
+    /// or if it was not read to its end. `quietly`: what the listener sees
+    /// changes only with the answer.
     public func refresh(_ id: String, readsSongs: Bool, quietly: Bool = false) {
+        if readsSongs { songsReadAt[id] = nil }
         guard !isStopped, running[id] == nil, let source = sources[SourceInstanceID(id)] else { return }
         if !quietly {
             states[id, default: State()].isConnecting = true
             states[id]?.problem = nil
         }
         running[id] = Task { [weak self] in
+            var hasReadSongs = false
             do {
                 let report = try await Self.connect(source)
                 self?.states[id]?.report = report
                 if let report { self?.sources.setQualities(report.qualities, of: SourceInstanceID(id)) }
                 self?.states[id]?.isConnecting = false
                 self?.states[id]?.problem = nil
-                self?.stopRetrying(id)
                 self?.sources.setAnswering(true, SourceInstanceID(id))
                 self?.onAnswer?()
-                if readsSongs { try await self?.readSongs(of: id, from: source.plugin) }
+                if self?.needsSongs(id) == true {
+                    try await self?.readSongs(of: id, from: source.plugin)
+                    self?.songsReadAt[id] = .now
+                    hasReadSongs = true
+                }
+                // Not before the list is here: a server that breaks off in
+                // the middle of it is asked less and less often as well.
+                self?.stopRetrying(id)
             } catch is CancellationError {
             } catch {
                 Log.warning("[Servers] refresh failed: \(error)", category: .library)
@@ -327,14 +346,14 @@ public final class StoreServerService {
                     self?.sources.setAnswering(false, SourceInstanceID(id))
                     self?.onSilence?()
                 }
-                if problem == .unreachable { self?.retryLater(id) }
+                if problem == .unreachable { self?.retryLater(id) } else { self?.stopRetrying(id) }
             }
             self?.states[id]?.isConnecting = false
             self?.states[id]?.songsRead = nil
             self?.running[id] = nil
             guard !Task.isCancelled, let self, self.states[id]?.problem == nil else { return }
             self.fetchCovers(from: id)
-            self.exchange(id, .init(readsServer: true, listIsFresh: readsSongs), isConnected: true)
+            self.exchange(id, .init(readsServer: true, listIsFresh: hasReadSongs), isConnected: true)
             self.session?.playback?.currentTrack.askForLyrics()
         }
     }
