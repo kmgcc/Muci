@@ -319,7 +319,9 @@ public struct TrackInfoEditorCore: View {
                 }
             }
         case .details:
-            sources
+            if let sources {
+                sources
+            }
             detailsPage
         case .lyrics:
             lyricsPage

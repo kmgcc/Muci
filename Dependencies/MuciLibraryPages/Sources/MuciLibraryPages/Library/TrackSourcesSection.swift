@@ -6,6 +6,7 @@
 //  recording, and songs that may belong to it.
 //
 
+import MuciFoundation
 import MuciInterface
 import MuciLibraryStore
 import MuciPlayer
@@ -25,7 +26,7 @@ public struct TrackSourcesSection: View {
     }
 
     public var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 0) {
             if let sources, !sources.versions.isEmpty {
                 SettingsSection("音乐来源") {
                     VStack(alignment: .leading, spacing: 12) {
@@ -51,6 +52,7 @@ public struct TrackSourcesSection: View {
                 }
             }
         }
+        // A container, not an empty Group: the task only starts once the page exists.
         .task(id: trackID) { await load() }
     }
 
@@ -87,7 +89,13 @@ public struct TrackSourcesSection: View {
         return version.available ? nil : "暂时无法播放"
     }
 
-    private func load() async { sources = try? await editor.sources(of: trackID) }
+    private func load() async {
+        do {
+            sources = try await editor.sources(of: trackID)
+        } catch {
+            Log.warning("[TrackSourcesSection] load failed: \(error)", category: .library)
+        }
+    }
 }
 
 extension TrackVersion {
