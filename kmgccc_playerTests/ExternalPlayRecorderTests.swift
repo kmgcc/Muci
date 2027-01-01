@@ -7,18 +7,26 @@ import XCTest
 /// What counts as one play in another player, and how long it was heard.
 @MainActor
 final class ExternalPlayRecorderTests: XCTestCase {
-    private actor Written {
-        private(set) var plays: [ExternalPlay] = []
-        func add(_ play: ExternalPlay) { plays.append(play) }
+    private nonisolated final class Written: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: [ExternalPlay] = []
+        var plays: [ExternalPlay] { lock.withLock { kept } }
+        func add(_ play: ExternalPlay) { lock.withLock { kept.append(play) } }
     }
 
     private let written = Written()
     private var time = 0.0
     private var isOn = true
-    private lazy var recorder = ExternalPlayRecorder(
-        libraryID: "L", isOn: { [unowned self] in isOn },
-        now: { [unowned self] in Date(timeIntervalSince1970: 1_000 + time) }, uptime: { [unowned self] in time }
-    ) { [written] in await written.add($0) }
+    private var recorder: ExternalPlayRecorder!
+
+    override func setUp() async throws {
+        let written = written
+        recorder = ExternalPlayRecorder(
+            libraryID: "L", isOn: { [unowned self] in self.isOn },
+            now: { [unowned self] in Date(timeIntervalSince1970: 1_000 + self.time) }, uptime: { [unowned self] in self.time },
+            write: { play in written.add(play) }
+        )
+    }
 
     private func song(_ key: String, at position: Double = 0, playing: Bool = true) -> NowPlayingPresentation {
         var song = NowPlayingPresentation.emptyAppleMusic
@@ -34,7 +42,7 @@ final class ExternalPlayRecorderTests: XCTestCase {
 
     private func plays() async -> [ExternalPlay] {
         await recorder.drain()
-        return await written.plays
+        return written.plays
     }
 
     func testOnlyTheTimeThatWasHeardCounts() async throws {
