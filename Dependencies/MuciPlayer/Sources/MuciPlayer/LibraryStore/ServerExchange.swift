@@ -66,6 +66,14 @@ struct ServerExchange {
         }
     }
 
+    /// The server turned down this song or playlist; it may take the next.
+    private static func isAboutOneItem(_ error: any Error) -> Bool {
+        switch error as? SourceError {
+        case .notPermitted, .notFound, .failed: true
+        default: false
+        }
+    }
+
     // MARK: Plays
 
     private func sendPlays() async throws {
@@ -106,6 +114,10 @@ struct ServerExchange {
                 try await session.write { try await $0.likeSent(like, server: server) }
             } catch SourceError.notFound {
                 try await session.write { try await $0.likeSent(like, server: server, isKnown: false) }
+            } catch {
+                // It waits for the next round; the others go on.
+                guard Self.isAboutOneItem(error) else { throw error }
+                Log.warning("[Servers] like not sent: \(error)", category: .library)
             }
         }
     }
@@ -157,7 +169,12 @@ struct ServerExchange {
             var known = ServerPlaylist(id: list.id, name: list.title, comment: list.comment ?? "", isEditable: list.isEditable ?? true, revision: list.revision)
             // Lists a server fills by rules change without a new revision.
             if link == nil || !known.isEditable || list.revision == nil || list.revision != link?.revision {
-                do { known.items = try await songs(list.id) } catch SourceError.notFound { continue }
+                do { known.items = try await songs(list.id) } catch {
+                    // The library keeps it as it was.
+                    guard Self.isAboutOneItem(error) else { throw error }
+                    Log.warning("[Servers] playlist not read: \(error)", category: .library)
+                    continue
+                }
             }
             let list = known
             try await session.write { try await $0.putServerPlaylist(list, server: server) }
@@ -220,7 +237,13 @@ struct ServerExchange {
             if let same = there.first(where: { !taken.contains($0.id) && $0.title == name && $0.trackCount == items.count && $0.isEditable != false }) {
                 made = same
             } else {
-                made = try await plugin.run(.editPlaylist, with: \.playlistEditing, timeout: .seconds(60)) { try await $0.createPlaylist(name, tracks: items) }
+                do {
+                    made = try await plugin.run(.editPlaylist, with: \.playlistEditing, timeout: .seconds(60)) { try await $0.createPlaylist(name, tracks: items) }
+                } catch {
+                    guard Self.isAboutOneItem(error) else { throw error }
+                    Log.warning("[Servers] playlist not made: \(error)", category: .library)
+                    continue
+                }
             }
             taken.insert(made.id)
             do { try await session.write { try await $0.serverPlaylistCreated(list.id, remoteID: made.id, name: name, comment: "") } } catch CommandError.notFound {
