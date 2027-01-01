@@ -46,14 +46,26 @@ public struct TrackVersionsView: View {
 
     private func row(_ version: TrackVersion) -> some View {
         let isPlaying = editor.isPlaying(version.id, of: choice.trackID)
+        let places = [version.placeName, version.album].filter { !$0.isEmpty }.joined(separator: "，")
+        let showsTitle = Set(versions.map(\.title)).count > 1
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(version.audioSummary.isEmpty ? version.placeName : version.audioSummary)
-                    .font(.callout.weight(.medium))
-                Text([version.placeName, version.album].filter { !$0.isEmpty }.joined(separator: "，"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                if showsTitle {
+                    Text(version.title)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    Text([version.audioSummary, places].filter { !$0.isEmpty }.joined(separator: "，"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else {
+                    Text(version.audioSummary.isEmpty ? version.placeName : version.audioSummary)
+                        .font(.callout.weight(.medium))
+                    Text(places)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 12)
             if isPlaying || !version.available {
