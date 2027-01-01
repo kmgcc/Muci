@@ -16,6 +16,8 @@ public struct DeviceSyncRound: Sendable {
         public var unneeded = 0
         /// Something has to be tried another time.
         public var isIncomplete = false
+        /// Nothing moved, and nothing is left to do.
+        public var isEmpty: Bool { self == Report() }
     }
 
     /// Everything is compared this often, beside what was noted as changed.

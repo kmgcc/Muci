@@ -227,7 +227,7 @@ public final class StoreDeviceSyncService {
                 let report = try await DeviceSyncRound(sync.id, in: store, with: service) { [weak servers] in
                     try await servers?.has($0, on: server)
                 }.run()
-                if report != DeviceSyncRound.Report() {
+                if !report.isEmpty {
                     Log.info("[DeviceSync] received \(report.received), sent \(report.sent), on the server \(report.unneeded)\(report.isIncomplete ? ", to be continued" : "")", category: .library)
                 }
                 return
