@@ -105,7 +105,7 @@ final class OnboardingController {
         modalPresenter.dismiss(id: Self.modalID)
         if entersFullscreen {
             FullscreenWindowManager.shared.showFullscreenPlayerInWindow()
-        } else if model.expectsLibraryTracks {
+        } else if model.expectsLibraryTracks, model.chosenTrackID == nil {
             inviteToFirstTrack()
         }
         coordinator.finish(.onboarding)
