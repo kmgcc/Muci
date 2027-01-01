@@ -17,8 +17,8 @@ public nonisolated enum SettingsCategory: String, CaseIterable, Identifiable, Se
     case audio
     case externalPlayback
     case library
-    case plugins
     case data
+    case plugins
     case automation
     case about
 
