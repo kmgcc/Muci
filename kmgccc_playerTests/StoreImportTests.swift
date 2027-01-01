@@ -325,8 +325,8 @@ final class StoreImportTests: XCTestCase {
         let (one, two, three) = (try track("1"), try track("2"), try track("3"))
 
         try await store.setLike([one, three], .liked)
-        try await eventually("the other like is sent") { shelf.state.likes == ["2", "3"] }
-        XCTAssertEqual(try store.pendingLikes(id).map(\.itemID), ["1"])
+        // The server has it a moment before the library notes that.
+        try await eventually("the other like is sent") { try shelf.state.likes == ["2", "3"] && store.pendingLikes(id).map(\.itemID) == ["1"] }
 
         _ = try await store.createPlaylist(name: "Refused", trackIDs: [two], server: id)
         _ = try await store.createPlaylist(name: "Taken", trackIDs: [two], server: id)
