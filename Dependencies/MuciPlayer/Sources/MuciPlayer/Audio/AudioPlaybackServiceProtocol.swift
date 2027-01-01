@@ -135,6 +135,10 @@ public protocol AudioPlaybackServiceProtocol: AnyObject {
     /// Plays the song `track` from this version from now on. The current song
     /// goes on from its place; `false` when it is another one.
     func playVersion(_ version: UUID, of track: UUID) -> Bool
+
+    /// Tries the first of these songs that is still queued once more. False:
+    /// none is.
+    func playAgain(_ ids: [UUID]) -> Bool
 }
 
 extension AudioPlaybackServiceProtocol {
@@ -146,6 +150,7 @@ extension AudioPlaybackServiceProtocol {
     public var queueContentRevision: Int { 0 }
     public var nextQueuedTrack: Track? { nil }
     public func playVersion(_ version: UUID, of track: UUID) -> Bool { false }
+    public func playAgain(_ ids: [UUID]) -> Bool { false }
     public func playbackQueueSnapshot() -> PlaybackQueueSnapshot? { nil }
 }
 
