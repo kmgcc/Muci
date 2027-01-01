@@ -222,7 +222,7 @@ public final class StoreLibrarySession {
     func load() async {
         guard let store, let info, playback == nil, !isClosing else { return }
         let playback = StorePlaybackStack(
-            store: store, libraryRoot: context.rootURL, instanceID: info.instanceID, sourceAccess: sourceAccess,
+            store: store, libraryRoot: context.rootURL, libraryID: info.id, instanceID: info.instanceID, sourceAccess: sourceAccess,
             choices: choices, readCurrentTrack: { [weak self] id in
                 guard let self else { throw StoreLibrarySessionError.closed }
                 return try await self.read { try $0.nowPlayingTrack(id) }

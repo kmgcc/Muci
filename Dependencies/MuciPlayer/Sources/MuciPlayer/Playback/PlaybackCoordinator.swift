@@ -206,6 +206,9 @@ public final class PlaybackCoordinator {
         let trackID: UUID
     }
 
+    /// Notes what is heard in other players.
+    var externalPlays: ExternalPlayRecorder?
+
     init(
         localPlayback: any LocalPlaybackControlling,
         contentSource: any NowPlayingContentSource,
@@ -794,6 +797,8 @@ public final class PlaybackCoordinator {
                 ?? NowPlayingPresentation.emptySystemNowPlaying
             basePresentation = externalPresentation
         }
+
+        externalPlays?.update(activeSource.isExternal ? basePresentation : nil, player: activeExternalProvider?.audioCaptureTarget?.bundleIdentifier)
 
         var newPresentation = basePresentation
         if newPresentation.hasTrack, newPresentation.source.isExternal {

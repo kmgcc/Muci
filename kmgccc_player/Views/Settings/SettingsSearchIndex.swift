@@ -226,6 +226,7 @@ nonisolated enum SettingsSearchIndex {
             add(.library, nil, nil, "library.sources", [("音乐来源", "文件夹 添加 扫描 同步")])
         }
         add(.library, nil, nil, "library.scan", [("自动扫描资料库", "文件夹 来源 刷新 同步")])
+        add(.library, nil, nil, "library.externalPlays", [("保存外部播放记录", "播放历史 Apple Music 其他播放器 缓存")])
         add(.library, nil, nil, "library.backups", [("自动备份", "资料库 备份 恢复 还原"), ("恢复备份", "资料库 还原 回退 删除备份")])
         add(.library, nil, nil, "library.importPlacement", [("导入歌曲", "复制 移动 原处 音乐文件夹"), ("存放位置", "导入 文件夹 复制 移动")])
         add(.library, nil, nil, "library.deletion", [("删除歌曲", "音乐来源 偏好 删除原文件")])

@@ -30,6 +30,7 @@ public final class StorePlaybackStack {
     public let playbackHistoryStore: PlaybackHistoryStore
     private let playbackHistory: StorePlaybackHistory
     public let statsWriter: StoreStatsWriter
+    private let externalPlays: ExternalPlayRecorder
     public let sourceRoots: AuthorizedSourceRootsProvider
     public let playbackService: AVAudioPlaybackService
     public let ledMeterProvider: LEDMeterServiceProvider
@@ -59,7 +60,7 @@ public final class StorePlaybackStack {
         return base.appendingPathComponent(generation, isDirectory: true)
     }
 
-    init(store: LibraryStore, libraryRoot: URL, instanceID: String, sourceAccess: StoreSourceAccess,
+    init(store: LibraryStore, libraryRoot: URL, libraryID: String, instanceID: String, sourceAccess: StoreSourceAccess,
          choices: ExternalPlaybackChoices, readCurrentTrack: @escaping CurrentTrackModel.Read) {
         self.libraryRoot = libraryRoot
         let cacheServices = LibraryCacheServices(
@@ -75,6 +76,11 @@ public final class StorePlaybackStack {
         statsWriter.cache = preferenceStatsService
         let playbackHistory = StorePlaybackHistory(store: store)
         let playbackHistoryStore = PlaybackHistoryStore(backend: playbackHistory)
+        // Beside the user's choices for other players, not in the library.
+        let externalPlayStore = choices.rootURL.map(ExternalPlayStore.init(directory:))
+        let externalPlays = ExternalPlayRecorder(libraryID: libraryID) { play in
+            do { try await externalPlayStore?.record(play) } catch { Log.error("[ExternalPlays] write failed: \(error)", category: .library) }
+        }
         let sourceRoots = AuthorizedSourceRootsProvider()
         for (id, root) in sourceAccess.roots { sourceRoots.set(root, for: id) }
 
@@ -126,6 +132,7 @@ public final class StorePlaybackStack {
             musicEnrichmentService: cacheServices.musicEnrichmentService,
             externalMetadataStore: cacheServices.externalPlaybackMetadataStore
         )
+        playbackCoordinator.externalPlays = externalPlays
         let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
         lyricsViewModel.setPlaybackSourceProvider { [weak playbackCoordinator] in
             playbackCoordinator?.activeSource ?? .local
@@ -136,6 +143,7 @@ public final class StorePlaybackStack {
         self.playbackHistoryStore = playbackHistoryStore
         self.playbackHistory = playbackHistory
         self.statsWriter = statsWriter
+        self.externalPlays = externalPlays
         self.sourceRoots = sourceRoots
         self.smartController = smartPlaybackController
         self.playbackService = playbackService
@@ -345,6 +353,15 @@ public final class StorePlaybackStack {
         if !deleted.isEmpty { remove(deleted) }
     }
 
+    /// Before quitting: what plays elsewhere is written down as heard so far.
+    public func settleExternalPlay() { externalPlays.finish() }
+
+    /// Waits for everything playback still writes.
+    public func drainRecords() async {
+        await statsWriter.drain()
+        await externalPlays.drain()
+    }
+
     /// Ends playback and drops the source scopes (§11.4 step 1).
     /// v1's close order: stop playback, then the coordinator (timers, content
     /// reads, system Now Playing), then the caches.
@@ -362,6 +379,7 @@ public final class StorePlaybackStack {
         smartController.prepareForTermination()
         await playbackHistory.drain()
         await statsWriter.drain()
+        await externalPlays.close()
         playbackCoordinator.close()
         await cacheServices.close()
         sourceRoots.removeAll()

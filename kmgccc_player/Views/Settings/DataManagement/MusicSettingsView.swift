@@ -54,6 +54,9 @@ struct MusicSettingsView: View {
                     .settingsSearchAnchor("library.backups")
             }
 
+            ExternalPlaySettings()
+                .settingsSearchAnchor("library.externalPlays")
+
             LibraryEnrichmentSettingsSection()
                 .settingsSearchAnchor("library.enrichment")
 

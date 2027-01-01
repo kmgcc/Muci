@@ -30,9 +30,20 @@ Muci Library - <资料库名称>/
 | --- | --- |
 | `~/Library/Application Support/<App>/Libraries/<资料库 ID>/<实例 ID>/` | 搜索索引 `Search.sqlite` |
 | `~/Library/Caches/<App>/Libraries/<实例 ID>/` | 封面派生图、联网结果、主题色等缓存 |
-| `~/Library/Application Support/<App>/Global/` | 外部播放的修正，以及库外专辑的动态封面选择，与具体资料库无关 |
+| `~/Library/Application Support/<App>/Global/` | 外部播放的修正，以及库外专辑的动态封面选择；`ExternalPlays.sqlite` 是在其他播放器中听过的歌曲。两者都与具体资料库无关 |
 
 实例 ID 区分同一资料库的不同复制品：复制或恢复出来的资料库会得到新的实例 ID，各自使用自己的索引和缓存。
+
+### 外部播放记录
+
+使用外部播放时，听满两秒的歌曲写入 `ExternalPlays.sqlite`。它独立于所有资料库，不计入资料库的播放次数与历史，清除缓存时保留，也不在资料库的备份与导出之内。可在「设置」的「资料库」页关闭。
+
+| 表 | 内容 | 主要列 |
+| --- | --- | --- |
+| `song` | 播放器里的一首歌，名称以播放器最近一次给出的为准 | `player` 播放器的 Bundle ID；`song_key` 播放器自己的歌曲 ID，没有时由歌名、歌手与时长组成；`title`、`artist`、`album`、`duration_ms`；`attributes` 是播放器给出的其他信息（JSON），例如流派、作曲者、音轨号与年份 |
+| `play` | 每次播放 | `played_at`、`ended_at`、`played_ms`（实际听的时长）、`end_position_ms`、`utc_offset_s`；与资料库歌曲匹配时，`library_id` 与 `track_id` 指向它 |
+
+播放器返回的原始数据、封面与歌词不在其中，封面与歌词仍由缓存保存。
 
 ## 两种模式
 

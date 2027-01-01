@@ -704,6 +704,19 @@ public final class AppSettings {
         }
     }
 
+    /// Songs heard in other players are kept for good, not only in the cache.
+    public var keepsExternalPlays: Bool {
+        get {
+            access(keyPath: \.keepsExternalPlays)
+            return UserDefaults.standard.object(forKey: "keepsExternalPlays") as? Bool ?? true
+        }
+        set {
+            withMutation(keyPath: \.keepsExternalPlays) {
+                UserDefaults.standard.set(newValue, forKey: "keepsExternalPlays")
+            }
+        }
+    }
+
     // MARK: - Background Work Settings
 
     /// Master switch for idle preparation and preloading. Work the listener

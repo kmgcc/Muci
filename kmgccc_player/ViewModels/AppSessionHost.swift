@@ -999,6 +999,7 @@ final class AppSessionHost: ObservableObject {
             Log.info("[Lifecycle] Preparing for termination reason=\(reason)", category: .ui)
             TelemetryService.shared.endSession(reason: .appTerminated)
             playerVM?.prepareForTermination()
+            storeSession?.playback?.settleExternalPlay()
             savePlaybackMemory()
             featureDiscovery?.flush()
         }
@@ -1009,14 +1010,14 @@ final class AppSessionHost: ObservableObject {
         let generation = terminationPreparationGeneration
 
         let audioDSPController = self.audioDSPController
-        let statsWriter = storeSession?.playback?.statsWriter
+        let playback = storeSession?.playback
         let migration = libraryUpgrade.migration
         Task { [weak self] in
             async let migrationPause: Void = migration.suspendForTermination()
             async let helperTermination: Void = QQMusicHelperProcess.shared.terminate()
             async let dspPersistence: Void = audioDSPController.flushPendingPersistence()
             // The playing song's statistics were settled above.
-            await statsWriter?.drain()
+            await playback?.drainRecords()
             await helperTermination
             await dspPersistence
             await migrationPause
