@@ -151,6 +151,8 @@ public final class UIStateViewModel {
     public var pendingSettingsNavigation: PendingSettingsNavigationRequest?
     public internal(set) var pendingSettingsNavigationAction: (id: UUID, action: SettingsNavigationAction)?
     public var pendingMenuBarTrackAction: PendingMenuBarTrackAction?
+    /// The sheet that makes a playlist.
+    public var isCreatingPlaylist = false
 
     private var motionPolicy: MotionPolicy {
         MotionPolicy.system(

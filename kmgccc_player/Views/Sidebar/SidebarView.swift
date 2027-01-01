@@ -60,8 +60,6 @@ struct SidebarView: View {
     @State private var playlistDeletion: PlaylistRow?
     @State private var entityEditRequest: SidebarEntityEditRequest?
     @State private var collectionDeletion: StoreCollectionDeletion?
-    @State private var showingPlaylistSheet = false
-    @State private var isHoveringPlaylists = false
     @State private var isHoveringPlaylistHeader = false
     @State private var isPlaylistsExpanded = true
     @State private var isArtistsExpanded = false
@@ -182,7 +180,7 @@ struct SidebarView: View {
                         Spacer()
 
                         Button {
-                            showingPlaylistSheet = true
+                            uiState.isCreatingPlaylist = true
                         } label: {
                             Image(systemName: "plus")
                                 .font(.system(size: 11, weight: .bold))
@@ -192,8 +190,8 @@ struct SidebarView: View {
                                 .clipShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .opacity(isHoveringPlaylists ? 1 : 0)
-                        .allowsHitTesting(isHoveringPlaylists)
+                        .help("新建播放列表")
+                        .accessibilityLabel("新建播放列表")
                     }
                     .padding(.horizontal, 4)
                     .padding(.bottom, 4)
@@ -419,9 +417,6 @@ struct SidebarView: View {
                 scrollFadeState = newState
             }
             .scrollEdgeFadeMask(scrollFadeState, fadeHeight: scrollFadeHeight)
-            .onHover { hovering in
-                isHoveringPlaylists = hovering
-            }
 
             sidebarTaskProgressStack
             .padding(.horizontal, 14)
@@ -648,7 +643,7 @@ struct SidebarView: View {
                 .environmentObject(themeStore)
             }
         }
-        .sheet(isPresented: $showingPlaylistSheet) {
+        .sheet(isPresented: $uiState.isCreatingPlaylist) {
             if let storeSession {
                 PlaylistEditSheet(writes: StoreLibraryWrites(session: storeSession, uiState: uiState),
                                   servers: storeSession.servers?.playlistServers ?? [])
@@ -1289,7 +1284,7 @@ struct SidebarView: View {
               sources.contains(where: { $0.kind == .directory && !$0.bindings.isEmpty })
         else { return }
         AppPromptCoordinator.shared.requestTip(tip) { [self] in
-            guard folderSyncTipTaskID != "inactive", !showSettings, !showingPlaylistSheet,
+            guard folderSyncTipTaskID != "inactive", !showSettings, !uiState.isCreatingPlaylist,
                   !FullscreenWindowManager.shared.usesFullscreenPlayerUI else { return false }
             showFolderSyncTip = true
             return true

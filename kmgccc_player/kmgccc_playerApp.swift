@@ -197,8 +197,7 @@ struct KmgcccPlayerApp: App {
                 Button(NSLocalizedString("menu.new_playlist", comment: "New Playlist")) {
                     Task { @MainActor in
                         await appSession.setupIfNeeded()
-                        guard let session = appSession.storeSession else { return }
-                        await StoreLibraryWrites(session: session, uiState: appSession.uiState).createPlaylist()
+                        if appSession.storeSession != nil { appSession.uiState.isCreatingPlaylist = true }
                     }
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])

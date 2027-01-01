@@ -78,7 +78,8 @@ struct LibrarySetupFlow: View {
     }
 
     private func presentPlaylistSourceSelectionIfNeeded() {
-        guard !flow.selectedMusicURLs.isEmpty else {
+        // Only folders can keep a playlist up to date.
+        guard LibraryImportSourceEntry.makeEntries(from: flow.selectedMusicURLs).contains(where: { $0.kind == .directory }) else {
             flow.clearPlaylistSourceEntries()
             flow.acceptLocalFiles()
             return
@@ -552,10 +553,10 @@ private struct LibraryPlaylistCreationPrompt: View {
 
     var body: some View {
         AppPopupFrame(
-            title: "创建播放列表？", subtitle: "从已选音乐中选择要同步的来源", systemImage: "music.note.list",
+            title: "为文件夹创建播放列表？", subtitle: "可选步骤", systemImage: "music.note.list",
             onClose: { dismiss() }
         ) {
-            Text("文件夹来源会持续同步；单独歌曲只加入这次创建的播放列表。")
+            Text("播放列表跟随文件夹更新，新放入的歌曲会自动加入。以后也可以在“音乐来源”中绑定播放列表。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -566,7 +567,7 @@ private struct LibraryPlaylistCreationPrompt: View {
                 Button("取消") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .buttonStyle(AppDialogGlassButtonStyle(kind: .secondary))
-                Button("暂不新建") {
+                Button("暂不创建") {
                     onSkip()
                     dismiss()
                 }
