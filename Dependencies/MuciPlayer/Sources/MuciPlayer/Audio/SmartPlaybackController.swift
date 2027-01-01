@@ -340,6 +340,7 @@ final class SmartPlaybackController {
 
     func markPlayable(_ trackID: UUID) {
         unavailableTrackIDs.remove(trackID)
+        restingTracks[trackID] = nil
     }
 
     /// The song may play again once its server is back.
@@ -830,5 +831,14 @@ final class SmartPlaybackController {
         guard queue.indices.contains(index), queue[index].track.id == expectedTrackID else { return }
         finalizeCurrentPlaybackSession(reason: .userJumpWithinQueue)
         playQueuedTrack(at: index, reason: .queueJump)
+    }
+
+    /// Songs that did not play get another chance, beginning with the first
+    /// that is still queued.
+    func playAgain(_ ids: [UUID]) -> Bool {
+        for id in ids { markPlayable(id) }
+        guard let index = ids.lazy.compactMap({ id in self.queue.firstIndex { $0.track.id == id } }).first else { return false }
+        jumpToTrackInQueue(at: index, expectedTrackID: queue[index].track.id)
+        return true
     }
 }

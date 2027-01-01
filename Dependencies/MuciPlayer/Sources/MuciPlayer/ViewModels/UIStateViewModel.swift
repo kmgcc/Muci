@@ -54,6 +54,7 @@ public nonisolated enum SidebarNoticeDestination: Equatable, Sendable {
     case librarySettings(anchor: String?)
     case revealPath(String)
     case songProblems(SongProblems.Kind)
+    case retrySkippedSongs
 }
 
 public struct SidebarNotice: Equatable, Identifiable, Sendable {
@@ -351,11 +352,24 @@ public final class UIStateViewModel {
         lastSkip = .now
         all.add(skipped)
         skippedSongs = all
-        let title = all.songs.last?.title ?? ""
+        let only = all.songs.count == 1 ? all.songs[0] : nil
+        // The earlier one names another place to go to.
+        dismissSidebarNotice(tag: .skippedSongs)
         showSidebarNotice(
-            all.goesOn ? "已跳过 \(all.songs.count) 首无法播放的歌曲" : "没有可以播放的歌曲",
-            detail: all.songs.count == 1 ? title : nil, style: .warning, duration: 8,
-            actionTitle: "查看原因", destination: .songProblems(.playback), tag: .skippedSongs)
+            only.map { "无法播放“\(Self.name(of: $0))”" } ?? (all.goesOn ? "已跳过 \(all.songs.count) 首无法播放的歌曲" : "没有可以播放的歌曲"),
+            detail: all.commonReason, style: .warning, duration: 20,
+            actionTitle: only == nil ? "查看原因" : "重试", destination: only == nil ? .songProblems(.playback) : .retrySkippedSongs,
+            tag: .skippedSongs)
+    }
+
+    private static func name(of song: SkippedSongs.Song) -> String { song.title.isEmpty ? "未知歌曲" : song.title }
+
+    /// The songs to try again; what is left out from now on is news.
+    public func takeSkippedSongs() -> [UUID] {
+        let ids = skippedSongs?.retryOrder ?? []
+        skippedSongs = nil
+        dismissSidebarNotice(tag: .skippedSongs)
+        return ids
     }
 
     func noteFailedDownload(_ song: SkippedSongs.Song) {

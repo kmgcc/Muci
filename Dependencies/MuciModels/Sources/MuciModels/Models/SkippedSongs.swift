@@ -25,10 +25,13 @@ public struct SkippedSongs: Equatable, Sendable {
     public var songs: [Song]
     /// Playback found another song.
     public var goesOn: Bool
+    /// The song that was to play last, before others were passed over.
+    public private(set) var wanted: UUID?
 
     public nonisolated init(songs: [Song], goesOn: Bool) {
         self.songs = songs
         self.goesOn = goesOn
+        wanted = songs.first?.id
     }
 
     /// Takes in what followed; a song is listed once, with the last reason.
@@ -36,6 +39,19 @@ public struct SkippedSongs: Equatable, Sendable {
         let ids = Set(next.songs.map(\.id))
         songs = songs.filter { !ids.contains($0.id) } + next.songs
         goesOn = next.goesOn
+        wanted = next.wanted
+    }
+
+    /// In the order to try them again.
+    public var retryOrder: [UUID] {
+        let ids = songs.map(\.id)
+        return ids.filter { $0 == wanted } + ids.filter { $0 != wanted }
+    }
+
+    /// The reason, if all of them share it.
+    public var commonReason: String? {
+        let reasons = Set(songs.map(\.reason))
+        return reasons.count == 1 ? reasons.first : nil
     }
 }
 

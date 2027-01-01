@@ -57,11 +57,11 @@ struct SidebarView: View {
     @State private var crashReportTipTask: Task<Void, Never>?
     @State private var showFolderSyncTip = false
     @State private var failedEnrichmentEditRequest: FailedEnrichmentEditRequest?
-    @State private var showingPlaylistSheet = false
-    @State private var isHoveringPlaylists = false
     @State private var playlistDeletion: PlaylistRow?
     @State private var entityEditRequest: SidebarEntityEditRequest?
     @State private var collectionDeletion: StoreCollectionDeletion?
+    @State private var showingPlaylistSheet = false
+    @State private var isHoveringPlaylists = false
     @State private var isHoveringPlaylistHeader = false
     @State private var isPlaylistsExpanded = true
     @State private var isArtistsExpanded = false
@@ -593,7 +593,7 @@ struct SidebarView: View {
             }
         }
         .sheet(item: $uiState.shownSongProblems) { problems in
-            SongProblemsView(problems: problems, downloads: appSession.trackActions.downloads)
+            SongProblemsView(problems: problems, downloads: appSession.trackActions.downloads, onRetry: retrySkippedSongs)
                 .environmentObject(themeStore)
         }
         .sheet(isPresented: $showingLibraryImportStatus) {
@@ -1220,6 +1220,8 @@ struct SidebarView: View {
             AlbumOrderingFailureDialogPresenter.present(uiState: uiState, appSession: appSession)
         case .songProblems(let kind):
             uiState.showSongProblems(kind)
+        case .retrySkippedSongs:
+            retrySkippedSongs()
         case .librarySettings(let anchor):
             openSettings(category: .library, anchor: anchor)
         case .revealPath(let path):
@@ -1231,6 +1233,16 @@ struct SidebarView: View {
                 showingLibraryImportStatus = true
             } else {
                 openSettings()
+            }
+        }
+    }
+
+    private func retrySkippedSongs() {
+        let ids = uiState.takeSkippedSongs()
+        playbackCoordinator.playAgain(ids) {
+            Task {
+                let tracks = await appSession.trackActions.tracks(ids)
+                if !tracks.isEmpty { playbackCoordinator.playTracks(tracks) }
             }
         }
     }

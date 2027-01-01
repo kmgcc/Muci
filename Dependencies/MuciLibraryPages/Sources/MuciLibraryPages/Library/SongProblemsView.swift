@@ -14,12 +14,15 @@ import SwiftUI
 public struct SongProblemsView: View {
     public let problems: SongProblems
     public let downloads: LibraryDownloads?
+    /// Plays the songs again.
+    public let onRetry: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
-    public init(problems: SongProblems, downloads: LibraryDownloads?) {
+    public init(problems: SongProblems, downloads: LibraryDownloads?, onRetry: @escaping () -> Void) {
         self.problems = problems
         self.downloads = downloads
+        self.onRetry = onRetry
     }
 
     public var body: some View {
@@ -41,6 +44,13 @@ public struct SongProblemsView: View {
                         }
                         .buttonStyle(AppDialogGlassButtonStyle())
                     }
+                    if problems.kind == .playback {
+                        Button("重试") {
+                            onRetry()
+                            dismiss()
+                        }
+                        .buttonStyle(AppDialogGlassButtonStyle())
+                    }
                     Button("完成") { dismiss() }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(AppDialogGlassButtonStyle(kind: .primary))
@@ -54,7 +64,7 @@ public struct SongProblemsView: View {
 
     private func row(_ song: SkippedSongs.Song) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(song.title.isEmpty ? "未命名歌曲" : song.title)
+            Text(song.title.isEmpty ? "未知歌曲" : song.title)
                 .font(.callout.weight(.medium))
                 .lineLimit(1)
             if !song.artist.isEmpty {

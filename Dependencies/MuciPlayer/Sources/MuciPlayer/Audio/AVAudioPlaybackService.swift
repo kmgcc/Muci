@@ -255,7 +255,9 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     /// seconds are decoded ahead, and is held back below the second value.
     private static let comfortableSeconds: Double = 8
     /// A song that takes longer to begin has its server asked whether it is there.
-    private static let sourceDoubtDelay: Duration = .seconds(5)
+    private static let sourceDoubtDelay: Duration = .milliseconds(1500)
+    /// How long one that did not answer last time has to do so.
+    private static let sourceReturnDelay: Duration = .seconds(1)
     private static let scarceSeconds: Double = 4
 
     /// Reasons a natural boundary could not (or chose not to) go gapless. Logged
@@ -1071,10 +1073,13 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     /// currentTrack on resume.
     private func startPreparing(_ requests: [AudioPrepRequest], for trackID: UUID, generation: UInt64) {
         if case .remote(let song)? = requests.last?.locator {
+            // The listener should not wait long for a server that was away already.
+            let wasAway = currentTrack.map { isOutOfReach($0) } == true
+            if wasAway { onSourceSilent?(song.source) }
             Task { [weak self] in
-                try? await Task.sleep(for: Self.sourceDoubtDelay)
+                try? await Task.sleep(for: wasAway ? Self.sourceReturnDelay : Self.sourceDoubtDelay)
                 guard let self, self.playGeneration == generation, self.prepTask != nil else { return }
-                self.onSourceSilent?(song.source)
+                if wasAway { self.sourceWentAway() } else { self.onSourceSilent?(song.source) }
             }
         }
         prepTask = Task { [weak self] in
@@ -2271,6 +2276,9 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     public func playTrackFromQueue(at index: Int, expectedTrackID: UUID) {
         smartController.jumpToTrackInQueue(at: index, expectedTrackID: expectedTrackID)
     }
+
+    /// Tries the first of these songs that is still queued. False: none is.
+    public func playAgain(_ ids: [UUID]) -> Bool { smartController.playAgain(ids) }
 
     public func setShuffleEnabled(_ enabled: Bool) {
         activePlaybackOrderModeOverride = nil

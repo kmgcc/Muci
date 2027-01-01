@@ -88,7 +88,7 @@ public final class StoreServerService {
     @ObservationIgnored var onAnswer: (() -> Void)?
     @ObservationIgnored var onSilence: (() -> Void)?
     /// Servers that did not answer are tried again, less and less often.
-    @ObservationIgnored private var retrying: [String: (task: Task<Void, Never>, delay: Duration)] = [:]
+    @ObservationIgnored private var retrying: [String: (task: Task<Void, Never>, delay: Duration, isWaiting: Bool)] = [:]
     private static let retryDelays: ClosedRange<Duration> = .seconds(60) ... .seconds(15 * 60)
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private let sources: RemoteSourceRegistry
@@ -296,16 +296,23 @@ public final class StoreServerService {
     /// over only while the server really is away.
     func check(_ source: SourceInstanceID) { refresh(source.rawValue, readsSongs: false, quietly: true) }
 
+    /// Somebody looks at a server that did not answer, and should see it come back.
+    public func checkAgain(_ id: String) {
+        if states[id]?.problem == .unreachable { refresh(id, readsSongs: false, quietly: true) }
+    }
+
     private func retryLater(_ id: String) {
-        guard !isStopped else { return }
+        // Others asked in the meantime; that does not make its turn come later.
+        guard !isStopped, retrying[id]?.isWaiting != true else { return }
         let delay = retrying[id].map { min($0.delay * 2, Self.retryDelays.upperBound) } ?? Self.retryDelays.lowerBound
         retrying[id]?.task.cancel()
         retrying[id] = (Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
+            self.retrying[id]?.isWaiting = false
             guard SystemConditionMonitor.shared.network.isAvailable else { return self.retryLater(id) }
             self.refresh(id, readsSongs: false, quietly: true)
-        }, delay)
+        }, delay, true)
     }
 
     private func stopRetrying(_ id: String) { retrying.removeValue(forKey: id)?.task.cancel() }
@@ -320,6 +327,8 @@ public final class StoreServerService {
     public func refresh(_ id: String, readsSongs: Bool, quietly: Bool = false) {
         if readsSongs { songsReadAt[id] = nil }
         guard !isStopped, running[id] == nil, let source = sources[SourceInstanceID(id)] else { return }
+        // Asked only whether it is there, and nothing was wrong.
+        let isCheck = quietly && states[id]?.problem == nil
         if !quietly {
             states[id, default: State()].isConnecting = true
             states[id]?.problem = nil
@@ -356,7 +365,7 @@ public final class StoreServerService {
             self?.states[id]?.isConnecting = false
             self?.states[id]?.songsRead = nil
             self?.running[id] = nil
-            guard !Task.isCancelled, let self, self.states[id]?.problem == nil else { return }
+            guard !Task.isCancelled, let self, self.states[id]?.problem == nil, !isCheck || hasReadSongs else { return }
             self.fetchCovers(from: id)
             self.exchange(id, .init(readsServer: true, listIsFresh: hasReadSongs), isConnected: true)
             self.session?.playback?.currentTrack.askForLyrics()

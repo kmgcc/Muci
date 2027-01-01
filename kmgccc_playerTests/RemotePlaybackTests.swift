@@ -688,6 +688,49 @@ final class RemotePlaybackTests: XCTestCase {
         XCTAssertEqual(service.currentTime, 8, accuracy: 0.01)
     }
 
+    /// Nobody waits for a server that was away already, and the song can be
+    /// asked for again.
+    func testASongOfAServerThatIsAwayFailsSoonAndPlaysAgain() async throws {
+        let registry = RemoteSourceRegistry(), id = SourceInstanceID.new()
+        try registry.connect(SourceConnection(id: id, pluginID: "opensubsonic", account: "test", routes: [XCTUnwrap(URL(string: "http://127.0.0.1:9"))]),
+                             plugin: OpenSubsonicPlugin(), password: { "test" })
+        registry.setAnswering(false, id)
+        let (service, _, root) = try makeService(registry)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var skipped: [SkippedSongs] = []
+        service.onSongsSkipped = { skipped.append($0) }
+        let song = remote(id, "a"), start = ContinuousClock.now
+        service.playTracks([song], startingAt: 0)
+        try await until(5) { !service.isPlaying }
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(3))
+        XCTAssertEqual(skipped.map(\.songs), [[.init(song, reason: RemoteAudioError.unreachable.localizedDescription)]])
+        XCTAssertEqual(skipped.first?.goesOn, false)
+
+        XCTAssertFalse(service.playAgain([UUID()]))
+        XCTAssertTrue(service.playAgain([UUID(), song.id]))
+        XCTAssertTrue(service.isPlaying)
+        try await until(5) { skipped.count == 2 }
+        XCTAssertEqual(skipped.count, 2)
+        service.stop()
+    }
+
+    func testSkippedSongsAreReportedWithTheirReasonAndTriedInOrder() {
+        func song(_ title: String, _ reason: String) -> SkippedSongs.Song { .init(id: UUID(), title: title, artist: "", reason: reason) }
+        let state = UIStateViewModel(), one = song("One", "away"), two = song("Two", "away"), three = song("", "gone")
+        state.noteSkippedSongs(SkippedSongs(songs: [one], goesOn: true))
+        XCTAssertEqual(state.sidebarNotice?.message, "无法播放“One”")
+        XCTAssertEqual(state.sidebarNotice?.detail, "away")
+        XCTAssertEqual(state.sidebarNotice?.destination, .retrySkippedSongs)
+
+        state.noteSkippedSongs(SkippedSongs(songs: [two, three], goesOn: true))
+        XCTAssertEqual(state.sidebarNotice?.message, "已跳过 3 首无法播放的歌曲")
+        XCTAssertNil(state.sidebarNotice?.detail)
+        XCTAssertEqual(state.sidebarNotice?.destination, .songProblems(.playback))
+        XCTAssertEqual(state.takeSkippedSongs(), [two.id, one.id, three.id])
+        XCTAssertNil(state.sidebarNotice)
+        XCTAssertTrue(state.takeSkippedSongs().isEmpty)
+    }
+
     // MARK: Helpers
 
     private func makeService(_ registry: RemoteSourceRegistry?, _ sources: (any RemoteAudioLocating)? = nil)

@@ -52,6 +52,7 @@ protocol LocalPlaybackControlling: AnyObject {
     func insertTracksAfterCurrent(_ tracks: [Track]) -> Int
     func playTrackFromQueue(at index: Int, expectedTrackID: UUID)
     func playVersion(_ version: UUID, of track: UUID) -> Bool
+    func playAgain(_ ids: [UUID]) -> Bool
 }
 
 extension PlayerViewModel: LocalPlaybackControlling {}
@@ -62,6 +63,7 @@ extension LocalPlaybackControlling {
     var isBuffering: Bool { false }
     var playableRange: ClosedRange<Double>? { nil }
     func playVersion(_ version: UUID, of track: UUID) -> Bool { false }
+    func playAgain(_ ids: [UUID]) -> Bool { false }
 }
 
 /// Elapsed-time snapshot for progress UIs and system Now Playing.
@@ -756,6 +758,16 @@ public final class PlaybackCoordinator {
             setActiveSource(.local)
         }
         localPlayback?.playTrackFromQueue(at: index, expectedTrackID: expectedTrackID)
+        refreshPresentation()
+        NowPlayingService.shared.updateNowPlaying(force: true)
+    }
+
+    /// Tries songs that did not play once more, where the queue has them.
+    /// `start` begins them when it has not.
+    public func playAgain(_ ids: [UUID], start: () -> Void) {
+        guard localPlayback?.playAgain(ids) == true else { return start() }
+        pendingLocalTrackSeek?.cancel()
+        if activeSource != .local { setActiveSource(.local) }
         refreshPresentation()
         NowPlayingService.shared.updateNowPlaying(force: true)
     }

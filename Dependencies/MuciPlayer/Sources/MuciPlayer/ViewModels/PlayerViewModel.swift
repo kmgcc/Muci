@@ -309,6 +309,13 @@ public final class PlayerViewModel {
         nowPlayingService.updateNowPlaying(force: true)
     }
 
+    func playAgain(_ ids: [UUID]) -> Bool {
+        guard playbackService.playAgain(ids) else { return false }
+        startLevelMeterIfNeeded()
+        nowPlayingService.updateNowPlaying(force: true)
+        return true
+    }
+
     func setShuffleEnabled(_ enabled: Bool) {
         playbackService.setShuffleEnabled(enabled)
         nowPlayingService.updateNowPlaying(force: true)
