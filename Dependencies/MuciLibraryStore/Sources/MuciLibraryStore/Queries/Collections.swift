@@ -51,6 +51,11 @@ public struct AggregateMetric: Sendable, Equatable, Comparable {
         self.hasData = hasData
     }
 
+    static func + (a: AggregateMetric, b: AggregateMetric?) -> AggregateMetric {
+        guard let b else { return a }
+        return AggregateMetric(value: a.value + b.value, hasData: a.hasData || b.hasData)
+    }
+
     public static func < (a: AggregateMetric, b: AggregateMetric) -> Bool {
         a.hasData != b.hasData ? !a.hasData : a.value < b.value
     }
@@ -167,14 +172,16 @@ extension LibraryStore {
     func albums(_ db: Database, sortedBy sort: AlbumSort, ascending: Bool) throws -> [AlbumRow] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT a.id, a.display_title, a.artist_display, a.primary_artist_canonical_name, a.title_sort, a.artist_sort, a.year,
-                   coalesce(a.updated_at, a.created_at) AS updated, \(Self.aggregateColumns(hiding: Self.isMergedInAlbum)),
+                   coalesce(a.updated_at, a.created_at) AS updated, \(Self.aggregateColumns),
                    EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS linked,
                    (SELECT resource_hash FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS art,
                    cp.position
             FROM album a JOIN track t ON t.album_id = a.id LEFT JOIN track_stats s ON s.track_id = t.id
             LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allAlbums' AND cp.scope_id = '' AND cp.item_id = a.id
+            WHERE NOT \(Self.isMergedInAlbum)
             GROUP BY a.id
             """)
+        let merged = try Self.mergedListening(db, by: "t.album_id", where: Self.isMergedInAlbum)
         let fallback = try Self.trackArtwork(db, albumIDs: rows.filter { !($0["linked"] as Bool) }.map { $0["id"] })
         let ranked = rows.map { row -> Ranked<(AlbumRow, artistKey: Data)> in
             let id: String = row["id"]
@@ -182,7 +189,7 @@ extension LibraryStore {
                                  artistCanonical: row["primary_artist_canonical_name"], year: row["year"],
                                  trackCount: row["n"], durationMs: row["d"],
                                  artworkHash: (row["linked"] as Bool) ? row["art"] : fallback[id], updatedAt: row["updated"],
-                                 plays: Self.plays(row), preference: Self.preference(row))
+                                 plays: Self.plays(row) + merged[id]?.plays, preference: Self.preference(row) + merged[id]?.preference)
             return Ranked(row: (album, row["artist_sort"]), id: id, nameKey: row["title_sort"], customPosition: row["position"])
         }
         // The chosen direction applies to every key; v1 always ran play and
@@ -206,23 +213,27 @@ extension LibraryStore {
     }
 
     func artists(_ db: Database, sortedBy sort: ArtistSort, ascending: Bool) throws -> [ArtistRow] {
-        let merged = Self.isMergedForArtist("ar.id")
         let rows = try Row.fetchAll(db, sql: """
             SELECT ar.id, ar.display_name, ar.sort_name, coalesce(ar.updated_at, ar.created_at) AS updated,
-                   count(DISTINCT t.album_id) FILTER (WHERE NOT \(merged)) AS albums, \(Self.aggregateColumns(hiding: merged)),
+                   count(DISTINCT t.album_id) AS albums, \(Self.aggregateColumns),
                    (SELECT resource_hash FROM resource_link WHERE owner_type = 'artist' AND owner_id = ar.id AND role = 'artwork') AS art,
                    cp.position
             FROM artist ar JOIN (SELECT DISTINCT artist_id, track_id FROM track_artist) ta ON ta.artist_id = ar.id
             JOIN track t ON t.id = ta.track_id LEFT JOIN track_stats s ON s.track_id = t.id
             LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allArtists' AND cp.scope_id = '' AND cp.item_id = ar.id
+            WHERE NOT \(Self.isMergedForArtist("ar.id"))
             GROUP BY ar.id
             """)
+        let merged = try Self.mergedListening(
+            db, by: "ta.artist_id",
+            joining: "JOIN (SELECT DISTINCT artist_id, track_id FROM track_artist WHERE track_id IN (\(Self.mergedTracks))) ta ON ta.track_id = t.id",
+            where: Self.isMergedForArtist("ta.artist_id"))
         let placeholders = try self.artistPlaceholderArtwork(db, artistIDs: rows.filter { ($0["art"] as String?) == nil }.map { $0["id"] })
         let ranked = rows.map { row -> Ranked<ArtistRow> in
             let id: String = row["id"]
             let artist = ArtistRow(id: id, name: row["display_name"], trackCount: row["n"], albumCount: row["albums"],
                                    durationMs: row["d"], artworkHash: row["art"], placeholderArtwork: placeholders[id], updatedAt: row["updated"],
-                                   plays: Self.plays(row), preference: Self.preference(row))
+                                   plays: Self.plays(row) + merged[id]?.plays, preference: Self.preference(row) + merged[id]?.preference)
             return Ranked(row: artist, id: id, nameKey: row["sort_name"], customPosition: row["position"])
         }
         // v1 `compareArtists` applies the chosen direction to every key.
@@ -244,7 +255,7 @@ extension LibraryStore {
 
     func playlists(_ db: Database, sortedBy sort: PlaylistSort, ascending: Bool) throws -> [PlaylistRow] {
         let rows = try Row.fetchAll(db, sql: """
-            SELECT p.id, p.name, p.description, p.created_at, p.artwork_mode, \(Self.aggregateColumns()),
+            SELECT p.id, p.name, p.description, p.created_at, p.artwork_mode, \(Self.aggregateColumns),
                    \(Self.playlistArtworkColumns), \(Self.playlistServerColumns),
                    cp.position
             FROM playlist p LEFT JOIN playlist_entry pe ON pe.playlist_id = p.id LEFT JOIN track t ON t.id = pe.track_id
@@ -397,16 +408,24 @@ extension LibraryStore {
 
     /// Track count, duration and the play and preference totals over `t` / `s`.
     /// A track has preference data when it was played, scored or liked.
-    /// `merged`: songs shown by another one of their recording. They add what
-    /// was heard of them, and are neither counted nor timed again.
-    private static func aggregateColumns(hiding merged: String = "false") -> String {
-        """
-        count(t.id) FILTER (WHERE NOT \(merged)) AS n, coalesce(sum(t.duration_ms) FILTER (WHERE NOT \(merged)), 0) AS d,
+    private static let aggregateColumns = "count(t.id) AS n, coalesce(sum(t.duration_ms), 0) AS d, \(listeningColumns)"
+
+    private static let listeningColumns = """
         coalesce(sum(max(coalesce(s.play_count, 0), 0)), 0) AS plays,
         coalesce(max(coalesce(s.play_count, 0) > 0), 0) AS has_plays,
         coalesce(sum(coalesce(s.preference_score, 0)), 0) AS pref,
         coalesce(max(coalesce(s.play_count, 0) > 0 OR coalesce(s.preference_score, 0) != 0 OR coalesce(s.like_state, 'none') != 'none'), 0) AS has_pref
         """
+
+    /// What was heard of the songs an album or artist leaves out of its list
+    /// because another version stands for them, by `owner`.
+    private static func mergedListening(_ db: Database, by owner: String, joining join: String = "",
+                                        where merged: String) throws -> [String: (plays: AggregateMetric, preference: AggregateMetric)] {
+        try Row.fetchAll(db, sql: """
+            SELECT \(owner) AS merged_owner, \(listeningColumns)
+            FROM recording_version v JOIN track t ON t.id = v.track_id \(join) JOIN track_stats s ON s.track_id = t.id
+            WHERE v.is_lead = 0 AND \(merged) GROUP BY merged_owner
+            """).reduce(into: [:]) { $0[$1["merged_owner"]] = (plays($1), preference($1)) }
     }
 
     private static func plays(_ row: Row) -> AggregateMetric {
