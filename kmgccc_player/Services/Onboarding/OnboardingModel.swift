@@ -31,6 +31,11 @@ struct OnboardingPlaybackSettings: Equatable {
         enablesOtherPlayers = sources.contains(.otherPlayers)
         showsSourceSwitcher = enablesOtherPlayers || sources.contains(.appleMusic)
     }
+
+    /// Skipped sources stay as they were.
+    init(chosen: Set<OnboardingSource>, skipped: Set<OnboardingSource>, enabled: Set<OnboardingSource>) {
+        self.init(sources: chosen.union(skipped.intersection(enabled)))
+    }
 }
 
 /// Outlives library switches: the window rebuilds its views around it.
@@ -59,6 +64,9 @@ final class OnboardingModel {
     private(set) var step: Step = .features
     private(set) var featureIndex = 0
     var selectedSources: Set<OnboardingSource>
+    /// In use before; a page that is skipped leaves them as they were.
+    @ObservationIgnored private let enabledSources: Set<OnboardingSource>
+    private var skippedSources: Set<OnboardingSource> = []
 
     // Muci's library
     var isChoosingSource = false
@@ -125,15 +133,15 @@ final class OnboardingModel {
             .deletingLastPathComponent()
             .standardizedFileURL
 
-        var sources: Set<OnboardingSource> = [.muci]
-        if !isFirstLaunch {
-            let settings = AppSettings.shared
-            if settings.enableSystemNowPlayingMode { sources.insert(.otherPlayers) }
-            if settings.showPlaybackSourceSwitcher, !settings.enableSystemNowPlayingMode {
-                sources.insert(.appleMusic)
-            }
+        let settings = AppSettings.shared
+        var enabled: Set<OnboardingSource> = []
+        if settings.enableSystemNowPlayingMode {
+            enabled.insert(.otherPlayers)
+        } else if settings.showPlaybackSourceSwitcher {
+            enabled.insert(.appleMusic)
         }
-        selectedSources = sources
+        enabledSources = enabled
+        selectedSources = isFirstLaunch ? [.muci] : enabled.union([.muci])
         Task { [weak self] in
             let hasTracks = try? await appSession.storeSession?.read { try $0.hasTracks() }
             self?.openLibraryHasTracks = hasTracks ?? false
@@ -166,13 +174,18 @@ final class OnboardingModel {
             leaveSourcePage()
         case .appleMusic:
             permissionTask?.cancel()
-            selectedSources.remove(.appleMusic)
+            skip(.appleMusic)
             advance(from: .appleMusic)
         case .otherPlayers:
             permissionTask?.cancel()
-            selectedSources.remove(.otherPlayers)
+            skip(.otherPlayers)
             advance(from: .otherPlayers)
         }
+    }
+
+    private func skip(_ source: OnboardingSource) {
+        selectedSources.remove(source)
+        skippedSources.insert(source)
     }
 
     /// Return, and the trailing button.
@@ -183,7 +196,6 @@ final class OnboardingModel {
             advanceFeature()
         case .sources:
             guard !selectedSources.isEmpty else { return }
-            applySourceSettings()
             advance(from: .sources)
         case .library:
             if hasLibrarySources { advance(from: .library) } else { isChoosingSource = true }
@@ -319,7 +331,10 @@ final class OnboardingModel {
         }
     }
 
+    /// The pages about other players have been seen by now: what was connected
+    /// there is switched on, and looking at one changes nothing.
     private func showFirstTrackOrFinish() {
+        applySourceSettings()
         let hasExternal = !selectedSources.isDisjoint(with: [.appleMusic, .otherPlayers])
         guard usesLocalFirstTrack || hasExternal else {
             finish(entersFullscreen: false)
@@ -359,6 +374,7 @@ final class OnboardingModel {
         } else {
             selectedSources.insert(source)
         }
+        skippedSources.remove(source)
     }
 
     /// Something was added here, or an existing library was opened.
@@ -390,7 +406,9 @@ final class OnboardingModel {
     }
 
     private func applySourceSettings() {
-        let target = OnboardingPlaybackSettings(sources: selectedSources)
+        // Nothing was chosen at all.
+        guard !(selectedSources.isEmpty && skippedSources.isEmpty) else { return }
+        let target = OnboardingPlaybackSettings(chosen: selectedSources, skipped: skippedSources, enabled: enabledSources)
         let settings = AppSettings.shared
         settings.showPlaybackSourceSwitcher = target.showsSourceSwitcher
         settings.enableSystemNowPlayingMode = target.enablesOtherPlayers

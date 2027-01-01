@@ -606,6 +606,16 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(settings([.muci, .appleMusic]), [true, false])
         XCTAssertEqual(settings([.muci, .appleMusic, .otherPlayers]), [true, true])
     }
+
+    func testASkippedPageLeavesItsSourceAsItWas() {
+        func settings(_ skipped: OnboardingSource, enabled: Set<OnboardingSource>) -> [Bool] {
+            let settings = OnboardingPlaybackSettings(chosen: [.muci], skipped: [skipped], enabled: enabled)
+            return [settings.showsSourceSwitcher, settings.enablesOtherPlayers]
+        }
+        XCTAssertEqual(settings(.otherPlayers, enabled: []), [false, false])
+        XCTAssertEqual(settings(.otherPlayers, enabled: [.otherPlayers]), [true, true])
+        XCTAssertEqual(settings(.appleMusic, enabled: [.otherPlayers]), [false, false])
+    }
 }
 
 // MARK: - Test mode
