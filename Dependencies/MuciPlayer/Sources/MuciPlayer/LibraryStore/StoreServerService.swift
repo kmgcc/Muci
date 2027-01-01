@@ -23,7 +23,7 @@ public nonisolated enum ServerProblem: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .unreachable: "暂时无法连接服务器"
+        case .unreachable: "暂时无法连接服务器，请检查地址、端口和服务器是否在运行"
         case .signIn: "账号或密码不正确"
         case .address: "这个地址没有返回音乐服务器的信息，请检查地址"
         case .needsSecureAddress: "公网地址需要使用 https"
