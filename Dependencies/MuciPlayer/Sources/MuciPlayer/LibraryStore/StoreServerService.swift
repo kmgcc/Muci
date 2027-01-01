@@ -407,7 +407,8 @@ public final class StoreServerService {
             try await offMain {
                 for item in items { RemoteAudioFiles.shared.check(RemoteTrackID(source: SourceInstanceID(id), item: item.id), listedBytes: item.file.bytes ?? 0) }
             }
-            states[id]?.songsRead = max(states[id]?.songsRead ?? 0, listed.count)
+            let read = max(states[id]?.songsRead ?? 0, listed.count)
+            states[id]?.songsRead = read
             next = page.next
         }
         return listed
