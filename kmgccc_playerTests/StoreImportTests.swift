@@ -415,11 +415,16 @@ final class StoreImportTests: XCTestCase {
         XCTAssertEqual(file.lastPathComponent, "A - Song 2.flac")
         XCTAssertEqual(try Data(contentsOf: file), audio)
         XCTAssertEqual(try store.downloadsURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        // It came by itself, so nobody is told.
+        XCTAssertNotEqual(uiState.sidebarNotice?.tag, .finishedDownloads)
 
         // A playlist brings its songs, one of them already here.
         let road = try XCTUnwrap(store.linkedPlaylists(id).first?.id)
-        try await downloads.follow(playlist: road, true)
+        let items = try store.serverSongItems()
+        XCTAssertEqual(Set(items.map(\.itemID)), ["1", "2", "3"])
+        try await downloads.follow(playlist: road, true, songs: items.filter { $0.itemID == "1" }.map(\.trackID))
         try await eventually("the playlist arrives") { try list().count { $0.fileName != nil } == 2 }
+        try await eventually("it is said") { self.uiState.sidebarNotice?.message == "已下载“Song 1”" }
 
         // Gone there, both still play here, also without the server.
         shelf.setSongs(["3"])

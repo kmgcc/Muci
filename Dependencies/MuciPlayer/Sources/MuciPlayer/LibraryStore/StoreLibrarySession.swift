@@ -127,6 +127,7 @@ public final class StoreLibrarySession {
                                              isPlaybackLoading: { [weak service] in service?.isLoadingRemoteAudio == true })
         self.downloads = downloads
         downloads.onFailure = { [weak uiState] in uiState?.noteFailedDownload($0) }
+        downloads.onArrival = { [weak uiState] in uiState?.noteFinishedDownloads($0) }
         servers.onAnswer = { [weak downloads] in downloads?.wake() }
         servers.onSilence = { [weak service] in service?.sourceWentAway() }
         service.onSourceSilent = { [weak servers] in servers?.check($0) }

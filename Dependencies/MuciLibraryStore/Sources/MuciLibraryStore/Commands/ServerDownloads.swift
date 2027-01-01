@@ -69,6 +69,16 @@ extension LibraryStore {
         }
     }
 
+    /// Every song of a server, by the server's name for it.
+    public func serverSongItems() throws -> [(trackID: String, serverID: String, itemID: String)] {
+        try pool.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT t.id, ml.server_id, ml.remote_item_id FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
+                WHERE ml.kind = 'remote'
+                """).map { row in (trackID: row["id"], serverID: row["server_id"], itemID: row["remote_item_id"]) }
+        }
+    }
+
     /// Asks for the files of these songs, and again for those that failed.
     public func requestDownloads(_ tracks: [String]) async throws {
         _ = try await perform { db, context in

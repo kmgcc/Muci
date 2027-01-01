@@ -43,6 +43,7 @@ public nonisolated enum SidebarNoticeTag: String, Sendable {
     case albumOrdering
     case skippedSongs
     case failedDownloads
+    case finishedDownloads
 }
 
 /// Where a sidebar notice's action should take the user. Kept independent of
@@ -370,6 +371,14 @@ public final class UIStateViewModel {
         skippedSongs = nil
         dismissSidebarNotice(tag: .skippedSongs)
         return ids
+    }
+
+    /// Downloads the listener asked for, once the last of them is here.
+    func noteFinishedDownloads(_ songs: [SkippedSongs.Song]) {
+        guard let first = songs.first else { return }
+        showSidebarNotice(
+            songs.count == 1 ? "已下载“\(Self.name(of: first))”" : "已下载 \(songs.count) 首歌曲",
+            style: .success, duration: 5, tag: .finishedDownloads)
     }
 
     func noteFailedDownload(_ song: SkippedSongs.Song) {

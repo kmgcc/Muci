@@ -93,7 +93,7 @@ public struct LibraryDownloads {
     @discardableResult
     public func download(_ subject: Subject, _ offer: Offer) -> Task<Bool, Never> {
         attempt("未能开始下载") { service in
-            if case .page(.playlist(let id)) = subject { return try await service.follow(playlist: id, true) }
+            if case .page(.playlist(let id)) = subject { return try await service.follow(playlist: id, true, songs: offer.download) }
             try await service.request(offer.download)
         }
     }

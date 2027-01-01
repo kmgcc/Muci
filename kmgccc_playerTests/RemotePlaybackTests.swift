@@ -229,6 +229,7 @@ final class RemotePlaybackTests: XCTestCase {
         let size = Int64(song.wav.count), again = RemoteAudioFiles(folder: folder)
         func remote(_ item: String) -> RemoteTrackID { RemoteTrackID(source: id, item: item) }
         XCTAssertEqual(again.cacheBytes, size)
+        XCTAssertEqual(again.cachedSongs { ["a", "b"].map(remote) }, [remote("a")])
         again.setCacheLimit(2 * size)
         for item in ["b", "c"] {
             let resource = try await RemoteAudioOpener.open(remote(item), from: registry, trackID: UUID(), files: again)

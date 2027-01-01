@@ -2,7 +2,7 @@
 //  SongDownloadMark.swift
 //  kmgccc_player
 //
-//  Whether a server's song is kept here, or how far it has come. Every state
+//  Whether a server's song is kept or cached here, or how far it has come. Every state
 //  is drawn in the same circle, in the foreground style around it.
 //
 
@@ -32,6 +32,7 @@ public struct SongDownloadMark: View {
         case .waiting?: disc("arrow.down", "等待下载", opacity: 0.4)
         case .done?: disc("arrow.down", "已下载", opacity: 0.85)
         case .failed(let reason)?: disc("exclamationmark", reason, opacity: 1)
+        case .cached?: disc("checkmark", "已缓存，可离线听", opacity: 0.55)
         case nil: EmptyView()
         }
     }

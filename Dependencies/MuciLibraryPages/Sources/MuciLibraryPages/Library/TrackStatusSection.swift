@@ -52,6 +52,7 @@ public struct TrackStatusSection: View {
             let bytes = downloads.state(of: id)?.bytes ?? 0
             return bytes > 0 ? "已下载，\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))" : "已下载"
         case .failed(let reason)?: return reason
+        case .cached?: return "未下载，已缓存，可离线听"
         case nil: return "未下载"
         }
     }

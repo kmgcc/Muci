@@ -33,7 +33,12 @@ public final class StoreDownloadService: BackgroundWorkSource {
     /// The disk is too full to go on.
     public private(set) var needsSpace = false
 
+    /// Songs without a download that the cache holds, until others need the room.
+    private var cached: Set<String> = []
+
     @ObservationIgnored var onFailure: ((SkippedSongs.Song) -> Void)?
+    /// What the listener asked for is here, all of it.
+    @ObservationIgnored var onArrival: (([SkippedSongs.Song]) -> Void)?
 
     @ObservationIgnored public nonisolated let sourceID: String
     @ObservationIgnored public nonisolated let domain = BackgroundWorkDomain.songDownloads
@@ -59,6 +64,14 @@ public final class StoreDownloadService: BackgroundWorkSource {
     /// Asks again once playback may have let go of the network.
     @ObservationIgnored private var yielding: Task<Void, Never>?
     @ObservationIgnored private var isStopped = false
+    @ObservationIgnored private let watcher = UUID()
+    @ObservationIgnored private var looking: Task<Void, Never>?
+    @ObservationIgnored private var needsLook = false
+    /// Chosen by the listener and on their way. Liked songs, and those that
+    /// join a playlist later, come without a word.
+    @ObservationIgnored private var asked: Set<String> = []
+    @ObservationIgnored private var arrivedOfAsked: [SkippedSongs.Song] = []
+    @ObservationIgnored private var hasFailedOfAsked = false
 
     private nonisolated static let partialPrefix = ".arriving-"
     private static let restTime: Duration = .seconds(60)
@@ -91,6 +104,8 @@ public final class StoreDownloadService: BackgroundWorkSource {
         }
         scheduler?.register(self)
         update()
+        files.watch(watcher) { [weak self] in Task { @MainActor [weak self] in self?.lookAtCache() } }
+        lookAtCache()
     }
 
     func stop() async {
@@ -98,7 +113,8 @@ public final class StoreDownloadService: BackgroundWorkSource {
         scheduler?.unregister(sourceID: sourceID)
         waking?.cancel()
         yielding?.cancel()
-        for task in [following, updating].compactMap({ $0 }) {
+        files.watch(watcher, nil)
+        for task in [following, updating, looking].compactMap({ $0 }) {
             task.cancel()
             await task.value
         }
@@ -107,16 +123,37 @@ public final class StoreDownloadService: BackgroundWorkSource {
 
     // MARK: Asking
 
-    public func request(_ tracks: [String]) async throws { try await session?.write { try await $0.requestDownloads(tracks) } }
+    public func request(_ tracks: [String]) async throws {
+        try await session?.write { try await $0.requestDownloads(tracks) }
+        asked.formUnion(tracks)
+        // Until the list is read again.
+        for track in tracks { states[track]?.problem = nil }
+    }
 
     public func remove(_ tracks: [String]) async throws {
         try await session?.write { try await $0.removeDownloads(tracks) }
         for track in tracks { states[track] = nil }
+        asked.subtract(tracks)
+        settleAsked()
     }
 
-    public func follow(playlist: String, _ follows: Bool) async throws {
+    /// `songs`: those of the playlist that are not here yet.
+    public func follow(playlist: String, _ follows: Bool, songs: [String] = []) async throws {
         let liked = AppSettings.shared.downloadsLikedSongs
         try await session?.write { try await $0.setPlaylistDownloads(playlist, follows, liked: liked) }
+        if follows { asked.formUnion(songs) }
+    }
+
+    /// Says what arrived once nothing asked for is on its way. Failures have
+    /// been reported by then, and are what matters.
+    private func settleAsked() {
+        // One the list does not have yet was asked for just now.
+        guard !asked.contains(where: { states[$0]?.isWaiting != false }) else { return }
+        let songs = arrivedOfAsked, hasFailed = hasFailedOfAsked
+        asked = []
+        arrivedOfAsked = []
+        hasFailedOfAsked = false
+        if !songs.isEmpty, !hasFailed { onArrival?(songs) }
     }
 
     /// The song's download, asked for or done.
@@ -128,11 +165,13 @@ public final class StoreDownloadService: BackgroundWorkSource {
         case waiting
         case done
         case failed(String)
+        /// Plays without the server as well, though not for good.
+        case cached
     }
 
-    /// What a list shows for the song; nil when it is not downloaded.
+    /// What a list shows for the song; nil when only the server has it.
     public func mark(of track: String) -> Mark? {
-        guard let song = states[track] else { return nil }
+        guard let song = states[track] else { return cached.contains(track) ? .cached : nil }
         if song.isWaiting { return arriving?.trackID == track ? .arriving(arrivingFraction) : .waiting }
         if song.fileName != nil { return .done }
         return .failed(song.problemText ?? "服务器上已没有这首歌")
@@ -165,6 +204,33 @@ public final class StoreDownloadService: BackgroundWorkSource {
         }
     }
 
+    /// Finds out which songs the cache holds, a moment after it changed.
+    private func lookAtCache() {
+        guard !isStopped else { return }
+        needsLook = true
+        guard looking == nil else { return }
+        looking = Task { [weak self] in
+            while let self, !Task.isCancelled, self.needsLook {
+                self.needsLook = false
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, let session = self.session else { break }
+                let files = self.files
+                let found = try? await session.read { store -> Set<String> in
+                    var tracks: [RemoteTrackID: String] = [:]
+                    let held = try files.cachedSongs {
+                        tracks = Dictionary(try store.serverSongItems().map {
+                            (RemoteTrackID(source: SourceInstanceID($0.serverID), item: $0.itemID), $0.trackID)
+                        }) { first, _ in first }
+                        return Array(tracks.keys)
+                    }
+                    return Set(held.compactMap { tracks[$0] })
+                }
+                if let found, found != self.cached { self.cached = found }
+            }
+            self?.looking = nil
+        }
+    }
+
     private func read() async {
         guard let session else { return }
         let liked = AppSettings.shared.downloadsLikedSongs
@@ -191,6 +257,8 @@ public final class StoreDownloadService: BackgroundWorkSource {
         }) { first, _ in first })
         let names = Set(value.songs.compactMap(\.fileName)), dropped = known.subtracting(names)
         knownFiles = knownFiles.subtracting(known).union(names)
+        if !needsUpdate { asked.formIntersection(states.keys) }
+        settleAsked()
         if !dropped.isEmpty {
             Task.detached(priority: .utility) {
                 for name in dropped { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
@@ -303,6 +371,10 @@ public final class StoreDownloadService: BackgroundWorkSource {
             // Until the list is read again.
             states[song.trackID]?.fileName = name
             states[song.trackID]?.isOutdated = false
+            if asked.contains(song.trackID), let id = UUID(uuidString: song.trackID) {
+                arrivedOfAsked.append(.init(id: id, title: song.title, artist: song.artist, reason: ""))
+            }
+            settleAsked()
             return .completed
         } catch is CancellationError {
             return .cancelled
@@ -323,6 +395,9 @@ public final class StoreDownloadService: BackgroundWorkSource {
             if let id = UUID(uuidString: song.trackID) {
                 onFailure?(.init(id: id, title: song.title, artist: song.artist, reason: reason.localizedDescription))
             }
+            states[song.trackID]?.problem = reason.rawValue
+            if asked.contains(song.trackID) { hasFailedOfAsked = true }
+            settleAsked()
             return .failed(reason.rawValue)
         }
     }

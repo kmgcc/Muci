@@ -39,6 +39,8 @@ public nonisolated final class RemoteAudioFiles: @unchecked Sendable {
     private var limit = RemoteAudioFiles.defaultCacheLimit
     private var downloads: [RemoteTrackID: URL] = [:]
     private var keys: [RemoteTrackID: String] = [:]
+    /// Told after songs came into the cache or left it.
+    private var watchers: [UUID: @Sendable () -> Void] = [:]
 
     init(folder: URL) { self.folder = folder }
 
@@ -53,11 +55,15 @@ public nonisolated final class RemoteAudioFiles: @unchecked Sendable {
     /// With `lock` held.
     private func key(_ song: RemoteTrackID) -> String {
         if let key = keys[song] { return key }
-        let digits = Array("0123456789abcdef".utf8)
-        let name = SHA256.hash(data: Data(song.item.utf8)).flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }
-        let key = song.source.rawValue + "/" + String(decoding: name, as: UTF8.self)
+        let key = Self.key(song)
         keys[song] = key
         return key
+    }
+
+    private static func key(_ song: RemoteTrackID) -> String {
+        let digits = Array("0123456789abcdef".utf8)
+        let name = SHA256.hash(data: Data(song.item.utf8)).flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }
+        return song.source.rawValue + "/" + String(decoding: name, as: UTF8.self)
     }
 
     /// With `lock` held.
@@ -121,6 +127,21 @@ public nonisolated final class RemoteAudioFiles: @unchecked Sendable {
         }
     }
 
+    /// Those of `songs` the cache holds. Asked for whole libraries, so off the
+    /// main thread and without remembering their keys.
+    func cachedSongs(among songs: () throws -> [RemoteTrackID]) rethrows -> Set<RemoteTrackID> {
+        let held = lock.withLock {
+            prepare()
+            return Set(cached.keys)
+        }
+        return held.isEmpty ? [] : Set(try songs().filter { held.contains(Self.key($0)) })
+    }
+
+    func watch(_ id: UUID, _ change: (@Sendable () -> Void)?) { lock.withLock { watchers[id] = change } }
+
+    /// With `lock` held.
+    private func cacheChanged() { for change in watchers.values { change() } }
+
     /// Whether the song plays without its server.
     func isHere(_ song: RemoteTrackID) -> Bool {
         lock.withLock {
@@ -151,6 +172,7 @@ public nonisolated final class RemoteAudioFiles: @unchecked Sendable {
                 try? files.removeItem(at: file)
                 try files.moveItem(at: url, to: file)
                 cached[key] = Cached(bytes: Int64(bytes), usedAt: .now)
+                cacheChanged()
                 trim()
             } catch { try? files.removeItem(at: url) }
         }
@@ -197,9 +219,9 @@ public nonisolated final class RemoteAudioFiles: @unchecked Sendable {
     func drop(_ song: RemoteTrackID) { lock.withLock { prepare(); drop([key(song)]) } }
 
     private func drop(_ keys: [String]) {
-        for key in keys where cached.removeValue(forKey: key) != nil {
-            try? FileManager.default.removeItem(at: cache.appending(path: key))
-        }
+        let held = keys.filter { cached.removeValue(forKey: $0) != nil }
+        for key in held { try? FileManager.default.removeItem(at: cache.appending(path: key)) }
+        if !held.isEmpty { cacheChanged() }
     }
 
     /// The song heard longest ago goes first. The last one stays, however long.
