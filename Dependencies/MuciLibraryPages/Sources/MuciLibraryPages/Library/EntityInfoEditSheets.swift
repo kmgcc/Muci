@@ -856,7 +856,7 @@ private func labeledEditor(_ label: String, prompt: String, text: Binding<String
 }
 
 private func readonlyMetadataBlock(rows: [(String, String)]) -> some View {
-    SettingsSection("来源记录") {
+    SettingsSection("元数据来源") {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(rows, id: \.0) { label, value in
                 TrackInfoValueRow(LocalizedStringKey(label), value: value)

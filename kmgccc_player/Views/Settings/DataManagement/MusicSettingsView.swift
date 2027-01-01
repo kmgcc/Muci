@@ -22,21 +22,6 @@ struct MusicSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            SettingsSection("音乐存储方式") {
-                HStack(spacing: 10) {
-                    Text(storageModeDisplayTitle)
-                        .font(.callout.weight(.medium))
-                    Spacer()
-                    Text(storageModeDescription)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                        .lineLimit(2)
-                }
-                .accessibilityElement(children: .combine)
-            }
-            .settingsSearchAnchor("library.storage")
-
             librarySection
                 .settingsSearchAnchor("library.libraries")
             if let session = appSession.storeSession {
@@ -48,6 +33,9 @@ struct MusicSettingsView: View {
                         .settingsSearchAnchor("library.serverSongs")
                 }
             }
+
+            storageSection
+                .settingsSearchAnchor("library.storage")
 
             if let sync = appSession.storeSession?.sync {
                 SettingsSection("扫描") {
@@ -116,20 +104,30 @@ struct MusicSettingsView: View {
         }
     }
 
-    private var storageModeDisplayTitle: String {
-        activeMode?.dialogDisplayTitle ?? "未打开资料库"
+    /// It is settled with the first local music, so here it is only told.
+    private var storageSection: some View {
+        SettingsSection("音乐存储方式") {
+            HStack(spacing: 10) {
+                if let mode = activeMode, mode != .undecided {
+                    Text(mode.dialogDisplayTitle)
+                        .font(.callout.weight(.medium))
+                    Spacer()
+                }
+                Text(storageModeDescription)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            .accessibilityElement(children: .combine)
+        }
     }
 
     private var storageModeDescription: String {
         switch activeMode {
-        case .managed:
-            return "音乐复制到资料库"
-        case .referenced:
-            return "音乐留在原位置，资料库保存索引"
-        case .undecided:
-            return "添加本地音乐时选择"
-        case nil:
-            return "打开或新建资料库后可选择"
+        case .managed: "音乐复制到资料库"
+        case .referenced: "音乐留在原位置，资料库保存索引"
+        case .undecided: "首次添加本地音乐时，会询问将音乐复制到资料库还是留在原位置。"
+        case nil: "打开或新建资料库后可选择"
         }
     }
 
@@ -139,14 +137,11 @@ struct MusicSettingsView: View {
                 Button("新建资料库…") { flow.present(.setup(.referenced)) }
                 Button("打开资料库…") { openLibraryPanel() }
             } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 28, height: 28)
+                Text("添加资料库")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .help("添加资料库")
-            .accessibilityLabel("添加资料库")
+            .menuStyle(.button)
+            .audioDSPCapsuleButtonStyle()
+            .fixedSize()
             .disabled(isWorking)
         }) {
             VStack(alignment: .leading, spacing: 10) {

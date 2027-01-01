@@ -130,14 +130,8 @@ struct PluginDetailSettingsView: View {
     private func connections(in session: StoreLibrarySession, _ service: StoreServerService) -> some View {
         let rows = (servers.value ?? []).filter { $0.server.pluginID == pluginID }
         return SettingsSection("“\(session.info?.displayName ?? "")”中的连接", headerTrailing: {
-            Button { draft = ServerDraft(pluginID: pluginID) } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .help("添加音乐来源")
-            .accessibilityLabel("添加音乐来源")
+            Button("添加来源…") { draft = ServerDraft(pluginID: pluginID) }
+                .audioDSPCapsuleButtonStyle()
             .disabled(!MusicPlugins.shared.isEnabled(pluginID))
         }) {
             if rows.isEmpty {

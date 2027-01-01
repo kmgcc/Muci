@@ -523,7 +523,7 @@ struct TrackInfoMetadataRecordSection: View {
     let confidence: Double?
 
     var body: some View {
-        SettingsSection("来源记录") {
+        SettingsSection("元数据来源") {
             VStack(alignment: .leading, spacing: 8) {
                 TrackInfoValueRow("QQ 音乐 Song MID", value: songMid)
                 TrackInfoValueRow("来源", value: source)

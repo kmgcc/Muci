@@ -78,7 +78,7 @@ struct StoreSourceSettings: View {
                     .accessibilityLabel("完整扫描全部来源")
                     .disabled(rows.isEmpty || !scanning.isEmpty)
                 }
-                Button {
+                Button(MusicServers.areOffered ? "添加来源…" : "添加音乐…") {
                     if MusicServers.areOffered {
                         isAdding = true
                     } else {
@@ -87,14 +87,8 @@ struct StoreSourceSettings: View {
                             await session.importer?.importFiles(urls, to: .init(), origin: .setup)
                         }
                     }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 28, height: 28)
                 }
-                .buttonStyle(.plain)
-                .help(MusicServers.areOffered ? "添加音乐来源" : "添加音乐")
-                .accessibilityLabel(MusicServers.areOffered ? "添加音乐来源" : "添加音乐")
+                .audioDSPCapsuleButtonStyle()
                 .disabled(MusicServers.areOffered && session.servers == nil)
             }
         }) {
