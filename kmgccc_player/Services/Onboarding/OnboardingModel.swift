@@ -510,6 +510,12 @@ final class OnboardingModel {
 
     // MARK: - Server
 
+    /// Clears what the last failed attempt said once the fields change.
+    func clearServerError() {
+        guard !isWorking else { return }
+        errorMessage = nil
+    }
+
     /// Signs in first, so a wrong password leaves no library behind.
     private func connectServer() {
         guard let appSession, let draft = serverDraft else { return }

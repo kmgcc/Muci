@@ -138,6 +138,8 @@ struct AddedMusicSourceRow: View {
 struct ServerDraftFields: View {
     @Bindable var draft: ServerDraft
     var plugins: MusicPlugins = .shared
+    /// A field changed after an earlier attempt failed.
+    var onEdit: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -152,6 +154,11 @@ struct ServerDraftFields: View {
             }
             field("名称", prompt: "可选", text: $draft.name)
         }
+        .onChange(of: draft.address) { _, _ in onEdit?() }
+        .onChange(of: draft.otherAddress) { _, _ in onEdit?() }
+        .onChange(of: draft.account) { _, _ in onEdit?() }
+        .onChange(of: draft.password) { _, _ in onEdit?() }
+        .onChange(of: draft.name) { _, _ in onEdit?() }
     }
 
     private func labelled(_ label: String, @ViewBuilder content: () -> some View) -> some View {

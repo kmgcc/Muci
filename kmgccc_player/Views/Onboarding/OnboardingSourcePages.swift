@@ -179,7 +179,7 @@ struct OnboardingServerPage: View {
         OnboardingPage(subtitle: "填写服务器的地址与账号，其中的歌曲会列入资料库。") {
             VStack(alignment: .leading, spacing: 12) {
                 if let draft = model.serverDraft {
-                    ServerDraftFields(draft: draft)
+                    ServerDraftFields(draft: draft, onEdit: { model.clearServerError() })
                 }
                 if showsMoreOptions, !model.importsIntoOpenLibrary {
                     OnboardingLibraryRow(model: model)

@@ -153,6 +153,7 @@ struct MusicSourceSheet: View {
     @State private var isChoosingMode = false
     @State private var mode = MusicLibraryMode.referenced
     @State private var message: String?
+    @State private var showsAbilities = true
     @State private var saving: Task<Void, Never>?
 
     /// `draft`: nil starts with the kinds of sources.
@@ -174,8 +175,8 @@ struct MusicSourceSheet: View {
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 if let draft {
-                    ServerDraftFields(draft: draft)
-                    if let known = draft.known { abilityList(of: known.id) }
+                    ServerDraftFields(draft: draft, onEdit: { message = nil })
+                    if let known = draft.known, showsAbilities { abilityList(of: known.id) }
                 } else if isChoosingMode {
                     Text("选择本地音乐的存放方式，选定后保持不变")
                         .font(.callout)
@@ -289,6 +290,7 @@ struct MusicSourceSheet: View {
             } catch {
                 Log.warning("[MusicSourceSheet] not saved: \(error)", category: .library)
                 message = ServerProblem(error).localizedDescription
+                showsAbilities = false
             }
             saving = nil
         }

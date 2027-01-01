@@ -169,7 +169,7 @@ struct LibrarySetupFlow: View {
         case .server:
             if let draft = flow.serverDraft {
                 VStack(alignment: .leading, spacing: 12) {
-                    ServerDraftFields(draft: draft)
+                    ServerDraftFields(draft: draft, onEdit: { flow.clearFailure() })
                         .disabled(flow.operation == .working)
                     operationStatus("正在连接")
                 }

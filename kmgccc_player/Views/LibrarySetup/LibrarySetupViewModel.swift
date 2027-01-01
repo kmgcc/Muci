@@ -212,6 +212,11 @@ final class LibrarySetupViewModel {
     func fail(_ message: String) {
         operation = .failed(message)
     }
+    /// Clears a failed attempt once the server fields are edited.
+    func clearFailure() {
+        guard case .failed = operation else { return }
+        operation = .idle
+    }
     func showExistingLibrary(_ library: ExistingLibrary) {
         existingLibrary = library
         operation = .idle
