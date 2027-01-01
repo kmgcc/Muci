@@ -6,6 +6,8 @@
 
 先设置角色配置，再用 `TTMLDecoder` 解码并调用 `LyricsView.install(document:mediaDuration:time:playing:hostTime:)`。同一文档通过 `synchronize(time:playing:rate:seek:motion:hostTime:)` 同步播放；暂停、普通采样和 seek 不可混用。收到迟到的有效曲长时，校验曲目 ID 后经 `setMediaDuration(_:)` 修正开放区间。清空歌词才清除文档；切换文档无需先销毁 Metal 资源。
 
+从暂停或音频准备中恢复时，用首个有效播放采样校准歌词时钟，不把小幅校时当作跳转。暂停时伴唱展开；恢复时未演唱的伴唱逐渐收起，非当前行缩回。拖动进度、点击歌词和真正的时间跳变仍按各自的跳转规则处理。
+
 ## 显示与跳转不是同一条时间线
 
 以秒为单位。单曲校准限 ±15 秒，全局提前与来源补偿合计限 ±5 秒。
