@@ -367,8 +367,27 @@ public final class StoreServerService {
         }
     }
 
+    /// Pages are counted from the start of the list, so a song removed there
+    /// while it is read moves others past the next page. Only what two
+    /// readings in a row lack counts as gone.
     private func readSongs(of id: String, from plugin: PluginInstance) async throws {
         states[id]?.songsRead = 0
+        var listed = try await readList(of: id, from: plugin)
+        let first = listed, removesGone = AppSettings.shared.removesGoneServerSongs
+        if try await session?.read({ try $0.lacksServerSongs(id, listed: first, removesGone: removesGone) }) == true {
+            let again = try await readList(of: id, from: plugin)
+            // An empty list confirms nothing, and takes nothing away.
+            listed = again.isEmpty ? [] : first.union(again)
+        }
+        let all = listed
+        try await session?.write { store in
+            try await store.finishServerCatalog(id, listed: all, removesGone: removesGone)
+        }
+        try await mergeVersions(of: [id])
+    }
+
+    /// Brings every page of the list into the library and returns its songs.
+    private func readList(of id: String, from plugin: PluginInstance) async throws -> Set<String> {
         var next: Int? = 0
         var listed: Set<String> = []
         while let offset = next {
@@ -388,14 +407,10 @@ public final class StoreServerService {
             try await offMain {
                 for item in items { RemoteAudioFiles.shared.check(RemoteTrackID(source: SourceInstanceID(id), item: item.id), listedBytes: item.file.bytes ?? 0) }
             }
-            states[id]?.songsRead = listed.count
+            states[id]?.songsRead = max(states[id]?.songsRead ?? 0, listed.count)
             next = page.next
         }
-        let all = listed, removesGone = AppSettings.shared.removesGoneServerSongs
-        try await session?.write { store in
-            try await store.finishServerCatalog(id, listed: all, removesGone: removesGone)
-        }
-        try await mergeVersions(of: [id])
+        return listed
     }
 
     // MARK: Plays, likes and playlists

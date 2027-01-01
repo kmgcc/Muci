@@ -140,24 +140,34 @@ extension LibraryStore {
         }
     }
 
+    /// Whether `listed` lacks songs that `finishServerCatalog` would then mark
+    /// or remove. A list that changed while it was read page by page lacks
+    /// songs the server still has, so it is to be read again first.
+    public func lacksServerSongs(_ server: String, listed: Set<String>, removesGone: Bool) throws -> Bool {
+        guard !listed.isEmpty else { return false }
+        return try pool.read { db in
+            try String.fetchAll(db, sql: "SELECT remote_item_id FROM media_location WHERE server_id = ? AND (availability = 'available' OR ?)",
+                                arguments: [server, removesGone]).contains { !listed.contains($0) }
+        }
+    }
+
     /// The list was read to its end: songs it no longer has cannot be played,
     /// but stay with their plays and playlists in case they return. An empty
     /// list is not taken as a reason to give up every song. `removesGone`:
-    /// they leave the library instead, unless so many went at once that the
-    /// server is more likely missing a disk.
+    /// those an earlier list already lacked leave the library, unless there
+    /// are so many that the server is more likely missing a disk.
     public func finishServerCatalog(_ server: String, listed: Set<String>, removesGone: Bool = false) async throws {
         _ = try await perform { db, context in
             try db.execute(sql: "UPDATE server SET indexed_at = ? WHERE id = ?", arguments: [context.now, server])
             guard db.changesCount > 0 else { throw CommandError.notFound(server) }
             context.batch.sources.insert(server)
             guard !listed.isEmpty else { return }
+            let goneBefore = removesGone ? try Self.goneSongs(db, server: server) : []
             let gone = try Row.fetchAll(db, sql: "SELECT media_asset_id, remote_item_id FROM media_location WHERE server_id = ? AND availability = 'available'",
                                         arguments: [server]).filter { !listed.contains($0["remote_item_id"]) }.map { $0["media_asset_id"] as String }
             try Self.setServerAvailability(db, "missing", assets: gone, context: &context)
-            guard removesGone else { return }
-            let songs = try Self.goneSongs(db, server: server)
-            guard songs.count <= max(Self.goneAtOnce, listed.count) else { return }
-            try self.removeTracks(db, songs, ignoring: false, context: &context)
+            guard !goneBefore.isEmpty, goneBefore.count <= max(Self.goneAtOnce, listed.count) else { return }
+            try self.removeTracks(db, goneBefore, ignoring: false, context: &context)
         }
     }
 

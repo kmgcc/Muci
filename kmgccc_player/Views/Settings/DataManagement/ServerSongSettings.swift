@@ -51,7 +51,7 @@ struct ServerSongSettings: View {
                 SettingsSwitchRow(
                     title: "同步删除",
                     isOn: Binding(get: { settings.removesGoneServerSongs }, set: { settings.removesGoneServerSongs = $0 }),
-                    info: "服务器删除歌曲后，下次更新歌曲列表时，资料库也会移除这些歌曲和已下载的文件。关闭时，可在“音乐来源”中查看和清除。"
+                    info: "服务器删除的歌曲会先标为缺失。再次更新歌曲列表时仍未找到，资料库就会移除这些歌曲和已下载的文件。关闭时，可在“音乐来源”中查看和清除。"
                 )
                 DSPRangeSliderRow(
                     title: "缓存上限",
