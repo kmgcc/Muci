@@ -47,7 +47,7 @@ struct StoreServerRows: View {
             Button("移除来源", role: .destructive) { remove(server) }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("其中的歌曲和播放列表将从资料库移除，在 Muci 中修改的歌曲信息一并删除。服务器上的内容保留。")
+            Text("其中的歌曲和播放列表将从资料库移除，已下载的文件和在 Muci 中修改的歌曲信息一并删除。服务器上的内容保留。")
         }
     }
 
@@ -289,7 +289,7 @@ struct MusicSourceSheet: View {
             } catch is CancellationError {
             } catch {
                 Log.warning("[MusicSourceSheet] not saved: \(error)", category: .library)
-                message = ServerProblem(error).localizedDescription
+                message = ServerProblem(error).formDescription
                 showsAbilities = false
             }
             saving = nil
