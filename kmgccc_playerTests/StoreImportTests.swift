@@ -465,7 +465,8 @@ final class StoreImportTests: XCTestCase {
         await service.pluginChanged("opensubsonic")
         XCTAssertEqual(service.states[one.id]?.problem, .pluginOff)
         XCTAssertNil(sources[SourceInstanceID(two.id)])
-        XCTAssertEqual(try store.librarySummary().value.tracks, 2, "their songs stay")
+        XCTAssertEqual(try store.libraryCounts().value.tracks, 2, "their songs stay")
+        XCTAssertEqual(try store.librarySummary().value.tracks, 1, "one song that both accounts have")
         do {
             _ = try await service.verify(record("three", [live]), password: "3")
             XCTFail("a plugin that is off was used")
