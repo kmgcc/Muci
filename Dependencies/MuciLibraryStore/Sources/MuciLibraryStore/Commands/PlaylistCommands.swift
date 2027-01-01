@@ -14,7 +14,7 @@ extension LibraryStore {
         guard !name.isEmpty else { throw CommandError.invalid("playlist name is empty") }
         _ = try await perform { db, context in
             try db.execute(sql: """
-                INSERT INTO playlist (id, name, description, artwork_mode, updated_seq, created_at) VALUES (?, ?, ?, 'none', ?, ?)
+                INSERT INTO playlist (id, name, description, artwork_mode, updated_seq, created_at, updated_at) VALUES (?1, ?2, ?3, 'none', ?4, ?5, ?5)
                 """, arguments: [id, name, description, context.seq, context.now])
             if let server {
                 try db.execute(sql: "INSERT INTO server_playlist (playlist_id, server_id, is_editable, name) VALUES (?, ?, 1, '')", arguments: [id, server])
@@ -39,8 +39,8 @@ extension LibraryStore {
             let newDescription: String? = description ?? row["description"]
             guard newName != row["name"] as String || newDescription != row["description"] as String? else { return }
             try Self.requireEditable(db, playlist: id)
-            try db.execute(sql: "UPDATE playlist SET name = ?, description = ?, updated_seq = ? WHERE id = ?",
-                           arguments: [newName, newDescription, context.seq, id])
+            try db.execute(sql: "UPDATE playlist SET name = ?, description = ?, updated_seq = ?, updated_at = ? WHERE id = ?",
+                           arguments: [newName, newDescription, context.seq, context.now, id])
             context.batch.playlists.insert(id)
         }
     }

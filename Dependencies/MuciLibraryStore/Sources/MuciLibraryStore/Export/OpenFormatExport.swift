@@ -248,7 +248,7 @@ enum OpenFormat {
 
         var id: String, title: String, artist: String, album: String, albumID: String?, albumArtist: String?
         var trackNumber: Int?, discNumber: Int?, releaseDate: String?, genreTags: [String], language: String, labelOrCompany: String, description: String
-        var duration: Double, addedAt: Date, importedAt: Date?, lyricsOffset: Double, qqMusicSongMid: String?, musicBrainzReleaseID: String?
+        var duration: Double, addedAt: Date, importedAt: Date?, importedFrom: String?, lyricsOffset: Double, qqMusicSongMid: String?, musicBrainzReleaseID: String?
         var credits: [Credit], playlistIDs: [String], availability: String, audio: Audio, segment: Segment?, locations: [Place]
         var artwork: String?, lyrics: [Lyrics], motion: [Motion], stats: Stats
         /// Every recorded value with its source; the fields above show the chosen ones.
@@ -262,6 +262,7 @@ enum OpenFormat {
             duration = Double(track.durationMs) / 1000
             addedAt = OpenFormat.date(track.addedAt)
             importedAt = track.importedAt.map(OpenFormat.date)
+            importedFrom = extras.origins[track.id]
             lyricsOffset = Double(track.lyricsOffsetMs) / 1000
             (qqMusicSongMid, musicBrainzReleaseID) = (track.qqMusicSongMid, track.musicBrainzReleaseID)
             credits = track.credits.map { Credit(artistID: $0.artistID, name: $0.name, role: $0.role) }
@@ -287,6 +288,8 @@ enum OpenFormat {
         var lyrics: [String: [Track.Lyrics]] = [:]
         var motion: [String: [Track.Motion]] = [:]
         var values: [String: [Track.Value]] = [:]
+        /// Where the file was that was copied into the library.
+        var origins: [String: String] = [:]
 
         init(_ db: Database, _ ids: [String]) throws {
             let json: StatementArguments = [EffectiveMetadata.jsonArray(ids)]
@@ -297,6 +300,11 @@ enum OpenFormat {
                 let scale = Double(max(row["segment_timescale"] as Int64? ?? 1, 1))
                 segments[row["id"]] = Track.Segment(index: row["segment_index"], start: Double(row["segment_start"] as Int64) / scale,
                                                     duration: Double(row["segment_length"] as Int64? ?? 0) / scale, area: row["segment_area"])
+            }
+            for row in try Row.fetchAll(db, sql: """
+                SELECT id, json_extract(import_fingerprint, '$.path') AS path FROM track WHERE id \(wanted) AND json_valid(import_fingerprint)
+                """, arguments: json) {
+                origins[row["id"]] = row["path"]
             }
             for row in try Row.fetchAll(db, sql: """
                 SELECT l.owner_id, l.role, l.origin, r.hash, r.ext FROM resource_link l JOIN resource r ON r.hash = l.resource_hash
@@ -349,11 +357,12 @@ enum OpenFormat {
     }
 
     struct Playlist: Encodable {
-        var id: String, name: String, description: String, createdAt: Date?, artwork: String?, trackIDs: [String]
+        var id: String, name: String, description: String, createdAt: Date?, updatedAt: Date?, artwork: String?, trackIDs: [String]
 
         init(_ playlist: PlaylistRecord, trackIDs: [String]) {
             (id, name, description) = (playlist.id, playlist.name, playlist.description ?? "")
             createdAt = playlist.createdAt.map(OpenFormat.date)
+            updatedAt = playlist.updatedAt.map(OpenFormat.date)
             artwork = playlist.artworkHash.map { OpenFormat.resourcePath($0, playlist.artworkExt ?? "") }
             self.trackIDs = trackIDs
         }

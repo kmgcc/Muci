@@ -463,9 +463,13 @@ extension LibraryStore {
                   WHEN EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'playlist' AND owner_id = ?1 AND role = 'playlist.custom' AND resource_hash IS NOT NULL) THEN 'custom'
                   WHEN EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'playlist' AND owner_id = ?1 AND role = 'playlist.generated' AND resource_hash IS NOT NULL) THEN 'generated'
                   ELSE 'none' END,
-                  updated_seq = ?2
+                  updated_seq = ?2,
+                  -- A cover made here is no change of the user's.
+                  updated_at = CASE WHEN artwork_mode = 'custom'
+                    OR EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'playlist' AND owner_id = ?1 AND role = 'playlist.custom' AND resource_hash IS NOT NULL)
+                    THEN ?3 ELSE updated_at END
                 WHERE id = ?1
-                """, arguments: [id, context.seq])
+                """, arguments: [id, context.seq, context.now])
             context.batch.playlists.insert(id)
         }
     }

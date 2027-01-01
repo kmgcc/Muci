@@ -239,8 +239,8 @@ extension LibraryStore {
                 context.batch.media.formUnion(try Self.otherVersions(db, of: touched).values.joined())
                 // Membership counts as a change of the playlist.
                 if !context.batch.playlistEntries.isEmpty {
-                    try db.execute(sql: "UPDATE playlist SET updated_seq = ? WHERE id IN (SELECT value FROM json_each(?))",
-                                   arguments: [seq, EffectiveMetadata.jsonArray(Array(context.batch.playlistEntries))])
+                    try db.execute(sql: "UPDATE playlist SET updated_seq = ?, updated_at = ? WHERE id IN (SELECT value FROM json_each(?))",
+                                   arguments: [seq, now, EffectiveMetadata.jsonArray(Array(context.batch.playlistEntries))])
                 }
                 try db.execute(sql: "UPDATE library SET change_seq = ?", arguments: [seq])
                 result = context.batch

@@ -300,11 +300,15 @@ import Testing
                     """, arguments: [UUID().uuidString, name, music.appendingPathComponent(name).path, track])
             }
         }
+        try await f.store.pool.write { db in
+            try db.execute(sql: "UPDATE track SET import_fingerprint = ? WHERE id = ?", arguments: [#"{"path":"/Before/song.flac"}"#, id])
+        }
         let out = f.root.appendingPathComponent("Export")
         let result = try await f.store.exportOpenFormat(to: out, includesAudio: true, sources: ["S": music])
         #expect(result.tracks == 2 && result.playlists == 1 && result.failures.count == 1)
         let tracks = try lines(out.appendingPathComponent("tracks.jsonl"))
         let song = try #require(tracks.first { $0["id"] as? String == id })
+        #expect(song["importedFrom"] as? String == "/Before/song.flac")
         let artwork = try #require(song["artwork"] as? String)
         #expect(FileManager.default.fileExists(atPath: out.appendingPathComponent(artwork).path))
         let lyrics = try #require((song["lyrics"] as? [[String: Any]])?.first?["file"] as? String)

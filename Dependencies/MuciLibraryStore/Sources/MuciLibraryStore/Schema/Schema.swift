@@ -334,7 +334,9 @@ enum Schema {
           artwork_mode TEXT NOT NULL CHECK (artwork_mode IN ('custom','generated','none')),
           generated_artwork_signature TEXT,
           updated_seq INTEGER NOT NULL DEFAULT 0,
-          created_at INTEGER
+          created_at INTEGER,
+          -- When its name, description, own cover or songs last changed.
+          updated_at INTEGER
         ) STRICT;
         -- A song may be in a playlist more than once.
         CREATE TABLE playlist_entry (

@@ -276,7 +276,7 @@ nonisolated enum AutomationLibraryQueries {
             id: uuid(playlist.id), name: playlist.name, description: playlist.description ?? "", createdAt: date(playlist.createdAt ?? 0),
             trackCount: playlist.trackCount, totalDuration: Double(playlist.durationMs) / 1000, revision: AutomationRevision.token(playlist.revision),
             artworkAvailable: file != nil, artworkSource: playlist.artworkMode, artworkFileName: file,
-            artworkRevision: file == nil ? nil : playlist.artworkHash)
+            artworkRevision: file == nil ? nil : playlist.artworkHash, updatedAt: playlist.updatedAt.map { date($0) })
     }
 
     static func metadata(_ artist: ArtistRecord) -> AutomationArtistMetadata {

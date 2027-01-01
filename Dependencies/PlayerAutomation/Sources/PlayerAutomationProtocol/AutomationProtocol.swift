@@ -1422,6 +1422,8 @@ public struct AutomationPlaylistSummary: Codable, Equatable, Sendable, Identifia
     public let name: String
     public let description: String
     public let createdAt: Date
+    /// When its name, description, own cover or songs last changed; nil: not known.
+    public let updatedAt: Date?
     public let trackCount: Int
     public let totalDuration: Double
     public let artworkAvailable: Bool
@@ -1443,12 +1445,14 @@ public struct AutomationPlaylistSummary: Codable, Equatable, Sendable, Identifia
         artworkAvailable: Bool = false,
         artworkSource: String = "none",
         artworkFileName: String? = nil,
-        artworkRevision: String? = nil
+        artworkRevision: String? = nil,
+        updatedAt: Date? = nil
     ) {
         self.id = id
         self.name = name
         self.description = description
         self.createdAt = createdAt
+        self.updatedAt = updatedAt
         self.trackCount = trackCount
         self.totalDuration = totalDuration
         self.revision = revision

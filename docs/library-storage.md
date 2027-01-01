@@ -121,7 +121,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 
 | 表 | 内容 | 主要列 |
 | --- | --- | --- |
-| `playlist` | 播放列表 | `name`、`description`；`artwork_mode` 为 `custom`、`generated` 或 `none` |
+| `playlist` | 播放列表 | `name`、`description`；`artwork_mode` 为 `custom`、`generated` 或 `none`；`updated_at` 是名称、说明、自选封面或歌曲上次改变的时间，升级前未改过的列表为空 |
 | `playlist_entry` | 列表中的歌曲，同一首可以出现多次 | `id`；`position`；`added_at`；`manual` 为 1 时由用户加入 |
 | `playlist_source_binding` | 播放列表跟随的来源 | `source_id`；`relative_path` 是来源中的子文件夹，空值为整个来源 |
 | `playlist_entry_source` | 歌曲因哪一项跟随关系而在列表中 | `binding_id` |
@@ -225,10 +225,10 @@ audio/<音频 ID>.<ext>        # includeAudio 为 false 时没有
 | 文件 | 内容 |
 | --- | --- |
 | `library.json` | `format` 为 `muci-library`，`version` 为格式版本（当前 1）；`id`、`name`、`mode`、`exportedAt`、`includesAudio`；`sources` 列出来源的 `id`、`name`、`kind` |
-| `tracks.jsonl` | `id`、`title`、`artist`、`album`、`albumID`、`albumArtist`、`trackNumber`、`discNumber`、`releaseDate`、`genreTags`、`language`、`labelOrCompany`、`description`、`duration`、`addedAt`、`importedAt`、`lyricsOffset`、`qqMusicSongMid`、`musicBrainzReleaseID`、`availability`、`playlistIDs`，以及下表各项 |
+| `tracks.jsonl` | `id`、`title`、`artist`、`album`、`albumID`、`albumArtist`、`trackNumber`、`discNumber`、`releaseDate`、`genreTags`、`language`、`labelOrCompany`、`description`、`duration`、`addedAt`、`importedAt`、`importedFrom`（复制进资料库的歌曲原来的位置）、`lyricsOffset`、`qqMusicSongMid`、`musicBrainzReleaseID`、`availability`、`playlistIDs`，以及下表各项 |
 | `albums.jsonl` | `id`、`title`、`artist`、`year`、`releaseDate`、`type`、`description`、`genreTags`、`language`、`labelOrCompany`、`qqMusicAlbumMid`、`artwork`、`loudnessUnified` |
 | `artists.jsonl` | `id`、`name`、`canonicalName`、`foreignName`、`region`、`description`、`genreTags`、`qqMusicSingerMid`、`artwork` |
-| `playlists.json` | 数组，每项有 `id`、`name`、`description`、`createdAt`、`artwork` 与按顺序排列的 `trackIDs` |
+| `playlists.json` | 数组，每项有 `id`、`name`、`description`、`createdAt`、`updatedAt`、`artwork` 与按顺序排列的 `trackIDs` |
 | `history.jsonl` | `id`、`trackID`、`playedAt`、`playedSeconds`、`duration`、`title`、`artist`、`album`、`outcome`、`startReason`、`endReason`、`orderMode`、`placement`、`queueSource`、`endedAt`、`endPosition`、`furthestPosition`、`seeked`、`utcOffsetSeconds`、`serverID`、`serverItemID`；含不足两秒的播放（`outcome` 为 `too_short`） |
 
 `tracks.jsonl` 中的嵌套对象：

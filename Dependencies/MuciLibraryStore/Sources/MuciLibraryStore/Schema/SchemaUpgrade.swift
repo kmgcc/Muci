@@ -32,8 +32,8 @@ enum SchemaUpgrade {
 
     /// 1 (Muci 2.6.0) → 2: music servers, songs that are on one,
     /// libraries without local songs, songs that are one recording, playlists
-    /// that hold a song more than once, where a play was heard from and when a
-    /// song was liked.
+    /// that hold a song more than once, where a play was heard from, and when a
+    /// song was liked and a playlist changed.
     private static func serversAndRepeatedEntries(_ db: Database) throws {
         try db.execute(sql: """
         -- Music servers, each with one account. The password is in the keychain.
@@ -239,6 +239,7 @@ enum SchemaUpgrade {
         END;
 
         ALTER TABLE track_stats ADD COLUMN like_changed_at INTEGER;
+        ALTER TABLE playlist ADD COLUMN updated_at INTEGER;
         ALTER TABLE playback_event ADD COLUMN server_id TEXT;
         ALTER TABLE playback_event ADD COLUMN remote_item_id TEXT;
         -- Deleting a row looks for what refers to it.

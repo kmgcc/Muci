@@ -60,6 +60,23 @@ import Testing
         #expect(try f.column("SELECT title FROM track WHERE id = ?", [id]) == "file-name")
     }
 
+    @Test func aPlaylistKnowsWhenItLastChanged() async throws {
+        let f = try Fixture()
+        let song = try await f.track("Song")
+        let list = try await f.store.createPlaylist(name: "P")
+        func forget() async throws { try await f.store.pool.write { try $0.execute(sql: "UPDATE playlist SET updated_at = NULL") } }
+        func changed() throws -> Bool { try f.store.playlistRecords([list]).value.first?.updatedAt != nil }
+        #expect(try changed())
+        try await forget()
+        try await f.store.updatePlaylist(list, name: "P")
+        #expect(try !changed())
+        try await f.store.updatePlaylist(list, name: "Q")
+        #expect(try changed())
+        try await forget()
+        try await f.store.addToPlaylist(list, trackIDs: [song])
+        #expect(try changed())
+    }
+
     @Test func retainedValuesAreCountedAndReleased() async throws {
         let f = try Fixture()
         let kept = try await f.track("Embedded A"), edited = try await f.track("Embedded B")

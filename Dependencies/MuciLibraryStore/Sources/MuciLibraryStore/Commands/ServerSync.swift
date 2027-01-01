@@ -361,7 +361,7 @@ extension LibraryStore {
                 """, arguments: [server, list.id])
             let id: String = link?["playlist_id"] ?? UUID().uuidString
             if link == nil {
-                try db.execute(sql: "INSERT INTO playlist (id, name, description, artwork_mode, updated_seq, created_at) VALUES (?, ?, ?, 'none', ?, ?)",
+                try db.execute(sql: "INSERT INTO playlist (id, name, description, artwork_mode, updated_seq, created_at, updated_at) VALUES (?1, ?2, ?3, 'none', ?4, ?5, ?5)",
                                arguments: [id, list.name, list.comment.isEmpty ? nil : list.comment, context.seq, context.now])
                 try db.execute(sql: """
                     INSERT INTO server_playlist (playlist_id, server_id, remote_playlist_id, is_editable, name, comment) VALUES (?, ?, ?, ?, ?, ?)
@@ -371,8 +371,8 @@ extension LibraryStore {
                 context.batch.playlists.insert(id)
             } else if !list.isEditable || link?["renamed"] == false {
                 try db.execute(sql: """
-                    UPDATE playlist SET name = ?1, description = ?2, updated_seq = ?3 WHERE id = ?4 AND (name != ?1 OR coalesce(description, '') != coalesce(?2, ''))
-                    """, arguments: [list.name, list.comment.isEmpty ? nil : list.comment, context.seq, id])
+                    UPDATE playlist SET name = ?1, description = ?2, updated_seq = ?3, updated_at = ?5 WHERE id = ?4 AND (name != ?1 OR coalesce(description, '') != coalesce(?2, ''))
+                    """, arguments: [list.name, list.comment.isEmpty ? nil : list.comment, context.seq, id, context.now])
                 if db.changesCount > 0 { context.batch.playlists.insert(id) }
             }
             if let was: Bool = link?["is_editable"], was != list.isEditable { context.batch.playlists.insert(id) }

@@ -146,6 +146,8 @@ public struct PlaylistRecord: Sendable, Equatable, Identifiable {
     public var name: String
     public var description: String?
     public var createdAt: Int64?
+    /// When its name, description, own cover or songs last changed.
+    public var updatedAt: Int64?
     public var trackCount: Int
     public var durationMs: Int64
     /// custom, generated or none.
@@ -463,7 +465,7 @@ extension LibraryStore {
                 let hash: String? = row["hash"]
                 let ext = try hash.flatMap { try String.fetchOne(db, sql: "SELECT ext FROM resource WHERE hash = ?", arguments: [$0]) }
                 return PlaylistRecord(id: row["id"], revision: row["updated_seq"], name: row["name"], description: row["description"], createdAt: row["created_at"],
-                                      trackCount: row["n"], durationMs: row["ms"], artworkMode: row["artwork_mode"], artworkHash: hash, artworkExt: ext)
+                                      updatedAt: row["updated_at"], trackCount: row["n"], durationMs: row["ms"], artworkMode: row["artwork_mode"], artworkHash: hash, artworkExt: ext)
             }
             guard let ids else { return records }
             let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
