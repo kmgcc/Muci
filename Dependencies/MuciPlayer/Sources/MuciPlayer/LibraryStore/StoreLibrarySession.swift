@@ -64,6 +64,8 @@ public final class StoreLibrarySession {
     public private(set) var sync: StoreSyncService?
     /// The music servers of this library.
     public private(set) var servers: StoreServerService?
+    /// Keeps what those servers cannot store in step between devices.
+    public private(set) var deviceSync: StoreDeviceSyncService?
     /// Their songs kept as files.
     public private(set) var downloads: StoreDownloadService?
     /// Everything this library does when there is time for it.
@@ -128,7 +130,12 @@ public final class StoreLibrarySession {
         self.downloads = downloads
         downloads.onFailure = { [weak uiState] in uiState?.noteFailedDownload($0) }
         downloads.onArrival = { [weak uiState] in uiState?.noteFinishedDownloads($0) }
-        servers.onAnswer = { [weak downloads] in downloads?.wake() }
+        let deviceSync = StoreDeviceSyncService(session: self, servers: servers)
+        self.deviceSync = deviceSync
+        servers.onAnswer = { [weak downloads, weak deviceSync] in
+            downloads?.wake()
+            deviceSync?.wake()
+        }
         servers.onSilence = { [weak service] in service?.sourceWentAway() }
         service.onSourceSilent = { [weak servers] in servers?.check($0) }
         service.onRemoteAudioOpened = { [weak servers] in servers?.songOpened($0, seconds: $1) }
@@ -139,6 +146,7 @@ public final class StoreLibrarySession {
                 RemoteAudioFiles.shared.setCacheLimit(cacheLimit)
             }
             await servers.start()
+            await deviceSync.start()
             await downloads.start()
         })
     }
@@ -518,6 +526,7 @@ public final class StoreLibrarySession {
             running.forEach { $0.cancel() }
             for task in running { await task.value }
         }
+        await deviceSync?.stop()
         await servers?.stop()
         await downloads?.stop()
         if let sync { await sync.stop() }
@@ -543,6 +552,7 @@ public final class StoreLibrarySession {
         importer = nil
         sync = nil
         servers = nil
+        deviceSync = nil
         downloads = nil
         work = nil
         home = nil

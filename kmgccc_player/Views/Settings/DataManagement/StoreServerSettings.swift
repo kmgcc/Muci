@@ -25,6 +25,7 @@ struct StoreServerRows: View {
 
     @EnvironmentObject private var appSession: AppSessionHost
     @State private var editing: ServerRecord?
+    @State private var syncing: ServerRecord?
     @State private var pendingRemoval: ServerRecord?
 
     var body: some View {
@@ -34,11 +35,15 @@ struct StoreServerRows: View {
                     item: item, state: service.states[item.id] ?? .init(),
                     onRefresh: { service.refresh(item.id, readsSongs: true) },
                     onEdit: { editing = item.server },
+                    onSync: offersSync(item) ? { syncing = item.server } : nil,
                     onRemove: { pendingRemoval = item.server }
                 )
             }
         }
         .sheet(item: $editing) { MusicSourceSheet(service: service, draft: ServerDraft($0)) }
+        .sheet(item: $syncing) { server in
+            if let deviceSync { MuciSyncSheet(server: server, service: deviceSync) }
+        }
         .confirmationDialog(
             "移除“\(pendingRemoval?.displayName ?? "")”？",
             isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
@@ -50,6 +55,13 @@ struct StoreServerRows: View {
             let isDownloading = appSession.storeSession?.downloads?.waiting.contains { $0.serverID == server.id } == true
             Text("其中的歌曲和播放列表将从资料库移除，已下载的文件和在 Muci 中修改的歌曲信息一并删除\(isDownloading ? "，进行中的下载随之取消" : "")。服务器上的内容保留。")
         }
+    }
+
+    private var deviceSync: StoreDeviceSyncService? { appSession.storeSession?.deviceSync }
+
+    /// Muci Sync works beside Navidrome only.
+    private func offersSync(_ item: ServerOverview) -> Bool {
+        deviceSync.map { $0.states[item.id] != nil || service.states[item.id]?.isNavidrome == true } ?? false
     }
 
     private func remove(_ server: ServerRecord) {
@@ -67,6 +79,7 @@ private struct StoreServerRow: View {
     let state: StoreServerService.State
     let onRefresh: () -> Void
     let onEdit: () -> Void
+    let onSync: (() -> Void)?
     let onRemove: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
@@ -105,6 +118,7 @@ private struct StoreServerRow: View {
                     .disabled(state.isBusy || state.problem == .pluginOff)
                 Button("编辑…", action: onEdit)
                     .disabled(state.problem == .pluginOff)
+                if let onSync { Button("Muci Sync…", action: onSync) }
                 Divider()
                 Button("移除服务器…", role: .destructive, action: onRemove)
             } label: {

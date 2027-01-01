@@ -1,0 +1,266 @@
+//
+//  StoreDeviceSyncService.swift
+//  kmgccc_player
+//
+//  Muci Sync for the music servers of a library: connects, and runs a round
+//  (DeviceSyncRound) after a change here and every few minutes.
+//
+
+import CryptoKit
+import Foundation
+import MuciFoundation
+import MuciLibraryStore
+import MuciSync
+import Observation
+
+@MainActor
+@Observable
+public final class StoreDeviceSyncService {
+    public struct State: Equatable {
+        public var address: URL
+        public var isSyncing = false
+        var problem: DeviceSyncProblem?
+        public var syncedAt: Date?
+
+        /// Why it does not sync, for the listener.
+        public var message: String? { problem?.explanation }
+        /// This device has to sign in again.
+        public var needsConnection: Bool { problem == .signedOut }
+    }
+
+    private nonisolated static let interval: Duration = .seconds(5 * 60)
+    /// An edit is rarely the only one.
+    private nonisolated static let changeDelay: Duration = .seconds(2)
+
+    /// By the server's ID. Without an entry it has no Muci Sync.
+    public private(set) var states: [String: State] = [:]
+    @ObservationIgnored private weak var session: StoreLibrarySession?
+    @ObservationIgnored private weak var servers: StoreServerService?
+    @ObservationIgnored private let passwords: ServerPasswords
+    /// What this device was given by each Muci Sync, by the sync's ID.
+    @ObservationIgnored private let tokens: ServerPasswords
+    @ObservationIgnored private var running: [String: Task<Void, Never>] = [:]
+    /// Asked for while a round was under way.
+    @ObservationIgnored private var again: Set<String> = []
+    @ObservationIgnored private var following: [Task<Void, Never>] = []
+    @ObservationIgnored private var isStopped = false
+
+    init(session: StoreLibrarySession, servers: StoreServerService, passwords: ServerPasswords = ServerPasswords(),
+         tokens: ServerPasswords = ServerPasswords(service: "\(Bundle.main.bundleIdentifier ?? "kmgccc.player").device-sync")) {
+        self.session = session
+        self.servers = servers
+        self.passwords = passwords
+        self.tokens = tokens
+    }
+
+    func start() async {
+        for sync in await known() {
+            states[sync.serverID] = State(address: sync.url, syncedAt: sync.syncedAt.map { Date(timeIntervalSince1970: Double($0) / 1000) })
+            syncNow(sync.serverID)
+        }
+        followChanges()
+    }
+
+    func stop() async {
+        isStopped = true
+        again = []
+        let tasks = following + Array(running.values)
+        tasks.forEach { $0.cancel() }
+        for task in tasks { await task.value }
+    }
+
+    private func known() async -> [DeviceSync] {
+        (try? await session?.read { try $0.deviceSyncs().filter { $0.kind == MuciSyncService.kind } }) ?? []
+    }
+
+    private func followChanges() {
+        guard !isStopped, let store = session?.store else { return }
+        let subscription = store.changes.subscribe()
+        following.append(Task { [weak self] in
+            var sending: Task<Void, Never>?
+            await withTaskCancellationHandler {
+                while await subscription.next() != nil {
+                    guard self?.states.isEmpty == false else { continue }
+                    sending?.cancel()
+                    sending = Task {
+                        try? await Task.sleep(for: Self.changeDelay)
+                        if !Task.isCancelled { await self?.sendChanges() }
+                    }
+                }
+            } onCancel: { subscription.cancel() }
+            sending?.cancel()
+        })
+        following.append(Task { [weak self] in
+            while (try? await Task.sleep(for: Self.interval)) != nil {
+                guard let self else { return }
+                self.states.keys.forEach { self.syncNow($0) }
+            }
+        })
+    }
+
+    private func sendChanges() async {
+        for sync in await known() where (try? await session?.read { try $0.hasDeviceSyncChanges(sync.id) }) == true { syncNow(sync.serverID) }
+    }
+
+    /// A music server answers again, and so may what runs beside it.
+    func wake() {
+        for (server, state) in states where [.unreachable, .serverUnreachable].contains(state.problem) { syncNow(server) }
+    }
+
+    // MARK: Connecting
+
+    /// Muci Sync on the host of the music server, where most have it.
+    public func find(for server: ServerRecord) async -> URL? {
+        for route in server.routes {
+            for scheme in route.scheme == "https" ? ["https", "http"] : ["http"] {
+                guard !Task.isCancelled, let address = Self.address(host: route.host(), scheme: scheme) else { continue }
+                if (try? await MuciSyncService.isThere(address, timeout: 3)) == true { return address }
+            }
+        }
+        return nil
+    }
+
+    private static func address(host: String?, scheme: String) -> URL? {
+        var parts = URLComponents()
+        parts.scheme = scheme
+        parts.host = host
+        parts.port = MuciSyncService.port
+        return host == nil ? nil : parts.url
+    }
+
+    /// `nil`: no address can be made of it. A host alone is enough.
+    public static func address(from text: String) -> URL? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: text.contains("://") ? text : "http://" + text),
+              ["http", "https"].contains(parts.scheme?.lowercased()), parts.host?.isEmpty == false else { return nil }
+        if parts.port == nil, parts.scheme?.lowercased() == "http" { parts.port = MuciSyncService.port }
+        while parts.path.hasSuffix("/") { parts.path.removeLast() }
+        return parts.url
+    }
+
+    /// Connects this device, or connects it again. Both sides keep what they
+    /// have; the library is backed up before they meet for the first time.
+    public func connect(_ server: ServerRecord, to address: URL) async throws {
+        guard let session, !isStopped else { throw StoreLibrarySessionError.closed }
+        guard try await MuciSyncService.isThere(address) else { throw DeviceSyncProblem.otherService }
+        let passwords = passwords, tokens = tokens, id = server.id
+        let password: String
+        do { password = try await offMain { try passwords.read(id) } } catch { throw DeviceSyncProblem.wrongSignIn }
+        let salt = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let proof = Insecure.MD5.hash(data: Data((password + salt).utf8)).map { String(format: "%02x", $0) }.joined()
+        let earlier = await known().first { $0.serverID == id }
+        let name = (try? await offMain { Host.current().localizedName }) ?? "Mac"
+        let connection = try await MuciSyncService.connect(address, signIn: .init(username: server.account, token: proof, salt: salt),
+                                                           deviceName: name, deviceID: earlier?.deviceID)
+        try Task.checkCancellation()
+        running[id]?.cancel()
+        await running[id]?.value
+        var sync = earlier ?? DeviceSync(kind: MuciSyncService.kind, serverID: id, url: address, deviceID: connection.deviceID, epoch: connection.epoch)
+        sync.url = address
+        sync.deviceID = connection.deviceID
+        if earlier == nil { _ = try await session.read { try $0.createBackup() } }
+        try await offMain { [sync] in try tokens.save(connection.token, for: sync.id) }
+        try await session.write { [sync] in try await $0.saveDeviceSync(sync) }
+        states[id] = State(address: address, syncedAt: states[id]?.syncedAt)
+        syncNow(id)
+    }
+
+    public static func message(for error: any Error) -> String { (error as? DeviceSyncProblem)?.explanation ?? "未能完成，请再试一次" }
+
+    /// What was synced stays, here and there.
+    public func disconnect(_ server: String) async throws {
+        guard let session else { throw StoreLibrarySessionError.closed }
+        running[server]?.cancel()
+        await running[server]?.value
+        guard let sync = await known().first(where: { $0.serverID == server }) else { return }
+        let tokens = tokens
+        if let token = try? await offMain({ try tokens.read(sync.id) }) {
+            let service = MuciSyncService(address: sync.url, token: token)
+            // Out of reach, it keeps the device on its list until it is taken off there.
+            try? await service.disconnect(sync.deviceID)
+            service.close()
+        }
+        try await session.write { try await $0.removeDeviceSync(sync.id) }
+        try? await offMain { tokens.remove(sync.id) }
+        states[server] = nil
+    }
+
+    // MARK: Syncing
+
+    public func syncNow(_ server: String) {
+        guard !isStopped, states[server] != nil else { return }
+        guard running[server] == nil else {
+            again.insert(server)
+            return
+        }
+        states[server]?.isSyncing = true
+        running[server] = Task(priority: .utility) { [weak self] in
+            var problem: DeviceSyncProblem?, isDone = false
+            do {
+                try await self?.round(server)
+                isDone = true
+            } catch is CancellationError {
+            } catch {
+                problem = error as? DeviceSyncProblem ?? .failed(String(describing: error))
+                Log.warning("[DeviceSync] not synced: \(error)", category: .library)
+            }
+            guard let self else { return }
+            self.running[server] = nil
+            self.states[server]?.isSyncing = false
+            if isDone { self.states[server]?.syncedAt = .now }
+            if !Task.isCancelled { self.states[server]?.problem = problem }
+            if self.again.remove(server) != nil, problem == nil { self.syncNow(server) }
+        }
+    }
+
+    private func round(_ server: String) async throws {
+        guard let store = session?.store, let sync = await known().first(where: { $0.serverID == server }) else { return }
+        let tokens = tokens, token: String
+        do { token = try await offMain { try tokens.read(sync.id) } } catch { throw DeviceSyncProblem.signedOut }
+        for (index, address) in await addresses(of: sync).enumerated() {
+            try Task.checkCancellation()
+            // Elsewhere something else may have this port: the token is only for Muci Sync.
+            if index > 0, try await !MuciSyncService.isThere(address, timeout: 3) { continue }
+            let service = MuciSyncService(address: address, token: token)
+            defer { service.close() }
+            do {
+                let report = try await DeviceSyncRound(sync.id, in: store, with: service) { [weak servers] in
+                    try await servers?.has($0, on: server)
+                }.run()
+                if report != DeviceSyncRound.Report() {
+                    Log.info("[DeviceSync] received \(report.received), sent \(report.sent), on the server \(report.unneeded)\(report.isIncomplete ? ", to be continued" : "")", category: .library)
+                }
+                return
+            } catch DeviceSyncProblem.unreachable { continue }
+        }
+        throw DeviceSyncProblem.unreachable
+    }
+
+    /// On another network the host goes by another address, as the music
+    /// server beside it does.
+    private func addresses(of sync: DeviceSync) async -> [URL] {
+        let routes = (try? await session?.read { try $0.servers().first { $0.id == sync.serverID }?.routes }) ?? []
+        guard let host = sync.url.host(), routes.contains(where: { $0.host() == host }) else { return [sync.url] }
+        return [sync.url] + routes.compactMap { route in
+            guard let other = route.host(), other != host, var parts = URLComponents(url: sync.url, resolvingAgainstBaseURL: false) else { return nil }
+            parts.host = other
+            return parts.url
+        }
+    }
+}
+
+private nonisolated extension DeviceSyncProblem {
+    var explanation: String {
+        switch self {
+        case .unreachable: "暂时无法连接 Muci Sync"
+        case .otherService: "这个地址没有找到 Muci Sync，请检查地址，并确认它正在运行"
+        case .needsSecureAddress: "公网地址需要使用 https"
+        case .wrongSignIn: "Navidrome 没有接受这个账号，请先检查音乐服务器的密码"
+        case .tooManyAttempts: "登录失败次数过多，请过几分钟再试"
+        case .serverUnreachable: "Muci Sync 连不上 Navidrome，请检查它的设置"
+        case .signedOut: "这台设备的登录已失效，请重新连接"
+        case .noSpace: "Muci Sync 所在的磁盘空间不足"
+        case .resync, .tooLarge, .notFound, .failed: "未能完成同步，稍后会再试"
+        }
+    }
+}

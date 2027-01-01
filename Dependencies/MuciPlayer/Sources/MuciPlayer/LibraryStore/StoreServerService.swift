@@ -76,6 +76,8 @@ public final class StoreServerService {
             self.report = report
         }
         public var isBusy: Bool { isConnecting || songsRead != nil }
+        /// As the server called itself when it last answered.
+        public var isNavidrome: Bool { report?.name.lowercased() == "navidrome" }
     }
 
     /// The list is read again after this long, with the next connection.
@@ -589,6 +591,26 @@ public final class StoreServerService {
         }
         askedLyrics.insert(track)
         return false
+    }
+
+    /// Whether the server has timed lyrics or a cover of its own; `nil`: it
+    /// cannot be asked now.
+    func has(_ question: DeviceSyncChange.Question, on id: String) async throws -> Bool? {
+        guard !isStopped, states[id]?.problem == nil, let source = sources[SourceInstanceID(id)] else { return nil }
+        do {
+            switch question {
+            case .lyrics(let item):
+                let query = LyricsQuery(trackID: item, title: "", artist: "")
+                return try await source.plugin.run(.lyrics, on: .track(item), with: \.lyrics) { try await $0.lyrics(for: query) }?.lrc != nil
+            case .artwork(let artwork):
+                return try await Self.cover(artwork, from: source) != nil
+            }
+        } catch let error as SourceError {
+            return switch error {
+            case .notFound, .notSupported, .notOffered: false
+            default: nil
+            }
+        }
     }
 
     // MARK: One recording
