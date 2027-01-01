@@ -22,6 +22,8 @@ public struct DeviceSyncRound: Sendable {
     static let compareInterval: Int64 = 24 * 3600 * 1000
     private static let changesAtOnce = 200
     private static let filesAtOnce = 4
+    /// Few enough that an edit made meanwhile need not wait.
+    private static let arrivalsAtOnce = 50
     /// Another device may change the same again while this one sends.
     private static let attempts = 4
 
@@ -103,7 +105,7 @@ public struct DeviceSyncRound: Sendable {
     private func takeIn() async throws -> Bool {
         var after: DeviceSyncEntityKey?, isComplete = true
         repeat {
-            let page = try await store.reading { [id, after] in try $0.deviceSyncArrivals(id, after: after) }
+            let page = try await store.reading { [id, after] in try $0.deviceSyncArrivals(id, after: after, limit: Self.arrivalsAtOnce) }
             let found = try await inParallel(page.files) { file -> (String, String?)? in
                 let data: Data
                 do { data = try await service.file(file.hash) } catch DeviceSyncProblem.notFound { return nil }
