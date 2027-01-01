@@ -554,7 +554,7 @@ final class OnboardingModel {
                 isWorking = false
             } catch {
                 isWorking = false
-                errorMessage = (error as? ServerProblem)?.localizedDescription ?? LibraryManagerError.message(for: error)
+                errorMessage = (error as? ServerProblem)?.formDescription ?? LibraryManagerError.message(for: error)
             }
         }
     }

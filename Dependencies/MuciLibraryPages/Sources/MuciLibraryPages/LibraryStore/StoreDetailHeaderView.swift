@@ -268,7 +268,7 @@ struct StoreDetailHeaderView: View {
                alignment: .leading)
     }
 
-    /// Asks for the page's songs, then shows them arrive, then is gone.
+    /// Asks for the page's songs, then shows them arrive, then that they are here.
     @ViewBuilder
     private var downloadButton: some View {
         if let downloads = trackActions.downloads, let selection {

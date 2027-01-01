@@ -23,7 +23,7 @@ public nonisolated enum ServerProblem: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .unreachable: "暂时无法连接服务器，请检查地址、端口和服务器是否在运行"
+        case .unreachable: "暂时无法连接服务器"
         case .signIn: "账号或密码不正确"
         case .address: "这个地址没有返回音乐服务器的信息，请检查地址"
         case .needsSecureAddress: "公网地址需要使用 https"
@@ -34,6 +34,11 @@ public nonisolated enum ServerProblem: Error, LocalizedError, Equatable {
         case .pluginOff: "插件已停用"
         case .failed: "未能读取服务器的内容"
         }
+    }
+
+    /// Beside the fields of a server, with what to look at next.
+    public var formDescription: String {
+        self == .unreachable ? "暂时无法连接服务器，请检查地址，并确认服务器正在运行" : localizedDescription
     }
 
     public init(_ error: any Error) {

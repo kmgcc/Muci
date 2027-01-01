@@ -486,7 +486,7 @@ struct LibrarySetupFlow: View {
                 flow.accept(server)
             } catch {
                 guard flow.isCurrentOperation(operation) else { return }
-                flow.fail(ServerProblem(error).localizedDescription)
+                flow.fail(ServerProblem(error).formDescription)
             }
         }
     }
