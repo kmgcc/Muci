@@ -543,7 +543,7 @@ final class LocalLyricsFormatTests: XCTestCase {
         let groups = try TTMLDecoder().decode(try XCTUnwrap(found)).groups
         XCTAssertEqual(groups.map { $0.main.text.trimmingCharacters(in: .whitespaces) }, ["Hello world", "plain line", "you too"])
         XCTAssertEqual(groups.map(\.main.hasEffectiveWordTiming), [true, false, true])
-        XCTAssertEqual(groups[0].main.words.filter { !$0.isWhitespaceOnly }.map(\.range.start), [1, 1.5])
+        XCTAssertEqual(groups[0].main.words.filter { !$0.text.allSatisfy(\.isWhitespace) }.map(\.range.start), [1, 1.5])
         XCTAssertEqual(groups[0].background?.hasEffectiveWordTiming, true)
         XCTAssertEqual(groups.map(\.main.isDuet), [false, false, true])
         XCTAssertEqual(groups[2].main.words.first?.range.end, 5.5)
