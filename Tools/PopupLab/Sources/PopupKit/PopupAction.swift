@@ -71,7 +71,7 @@ public struct PopupButtonAppearance<Label: View>: View {
                 .contentShape(Capsule())
         )
         .contentShape(Capsule())
-        .opacity(!isEnabled ? 0.4 : (isPressed ? 0.86 : 1))
+        .opacity(isEnabled && isPressed ? 0.86 : 1)
     }
 
     private var buttonInsets: EdgeInsets {
@@ -91,20 +91,20 @@ public struct PopupButtonAppearance<Label: View>: View {
         }
     }
 
-    /// A disabled action drops its tint: inside a glass container opacity
-    /// alone leaves a tinted capsule looking ready to press.
+    /// A disabled action turns gray itself: a glass container draws its
+    /// capsules without the opacity around them, so they would look ready to press.
     private var effectiveKind: PopupActionKind { isEnabled ? kind : .secondary }
 
     private var glassTint: Color? {
         switch effectiveKind {
-        case .secondary: nil
+        case .secondary: isEnabled ? nil : Color.gray.opacity(0.18)
         case .primary: palette.accent
         case .destructive: palette.danger
         }
     }
 
     private var foreground: Color {
-        guard isEnabled else { return palette.secondary }
+        guard isEnabled else { return Color.gray.opacity(0.55) }
         return switch kind {
         case .secondary: palette.primary
         case .primary: palette.accentForeground
