@@ -65,6 +65,8 @@ struct MuciSyncSheet: View {
     @State private var address = ""
     @State private var isSearching = false
     @State private var isNotFound = false
+    /// On the local network.
+    @State private var nearby: [NearbyMuciSync] = []
     @State private var message: String?
     @State private var outlook: DeviceSyncOutlook?
     @State private var devices: [MuciSyncService.Device] = []
@@ -81,12 +83,15 @@ struct MuciSyncSheet: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if asksForAddress { addressField } else if let state {
+                if asksForAddress {
+                    if !nearby.isEmpty { nearbyList }
+                    addressField
+                } else if let state {
                     status(state)
                     if !state.hasBegun { outlookText }
                     if !devices.isEmpty { deviceList }
                 }
-                if asksForAddress, isNotFound, message == nil {
+                if asksForAddress, isNotFound, nearby.isEmpty, message == nil {
                     Text("没有自动找到 Muci Sync。请填写运行它的设备地址，例如 NAS 的局域网或 Tailscale 地址，默认端口为 4534。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -141,8 +146,39 @@ struct MuciSyncSheet: View {
         .frame(width: AppPopupStyle().width)
         .dismissTextEditingOnOutsideClick()
         .task { await search() }
+        .task(id: asksForAddress) {
+            guard asksForAddress else { return }
+            for await found in NearbyMuciSync.all() { nearby = found }
+        }
         .task(id: asksForAddress) { await load() }
         .onDisappear { working?.cancel() }
+    }
+
+    private var nearbyList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(nearby) { found in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(found.name)
+                                .font(.callout)
+                                .lineLimit(1)
+                            Text("在局域网中找到")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("连接") { run { try await service.connect(server, to: found.address) } }
+                            .audioDSPCapsuleButtonStyle()
+                            .accessibilityLabel("连接 \(found.name)")
+                    }
+                }
+            }
+            .padding(12)
+        }
+        .frame(maxHeight: 180)
+        .fixedSize(horizontal: false, vertical: true)
+        .appPopupContentBackground(cornerRadius: 10)
     }
 
     private var addressField: some View {
@@ -161,7 +197,7 @@ struct MuciSyncSheet: View {
     private func status(_ state: StoreDeviceSyncService.State) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(state.address.absoluteString)
+                Text(state.name ?? state.address.absoluteString)
                     .font(.callout)
                     .lineLimit(1)
                     .truncationMode(.middle)

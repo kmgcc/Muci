@@ -53,13 +53,19 @@ public struct MuciSyncService: DeviceSyncService {
 
     // MARK: Connecting
 
-    /// Whether Muci Sync answers at this address.
-    public static func isThere(_ address: URL, timeout: TimeInterval = 5) async throws -> Bool {
-        struct Info: Decodable { var service: String; var api: Int }
+    public struct Info: Sendable, Decodable {
+        /// Tells one service from another; older ones have none.
+        public var id, name: String?
+        fileprivate var service: String
+        fileprivate var api: Int
+    }
+
+    /// What answers at this address, if it is Muci Sync.
+    public static func info(_ address: URL, timeout: TimeInterval = 5) async throws -> Info? {
         let service = MuciSyncService(address: address, token: "", timeout: timeout)
         defer { service.close() }
-        guard let data = try? await service.request("GET", "v1/info"), let info = try? JSONDecoder().decode(Info.self, from: data) else { return false }
-        return info.service == "muci-sync" && info.api == 1
+        guard let data = try? await service.request("GET", "v1/info"), let info = try? JSONDecoder().decode(Info.self, from: data) else { return nil }
+        return info.service == "muci-sync" && info.api == 1 ? info : nil
     }
 
     /// `deviceID`: the one this device had before, if any.
@@ -200,14 +206,23 @@ public struct MuciSyncService: DeviceSyncService {
         public var isThis: Bool
     }
 
+    private struct Devices: Decodable {
+        struct Entry: Decodable { var id, name: String; var last_seen_at: Int64? }
+        var devices: [Entry]
+        var this: String
+        var addresses: [String]?
+    }
+
+    /// By which the service can be reached, on the local network and elsewhere.
+    public func addresses() async throws -> [URL] {
+        (try decode(Devices.self, from: try await request("GET", "v1/devices")).addresses ?? []).compactMap(URL.init(string:)).filter {
+            $0.scheme == "http" && $0.host()?.isEmpty == false
+        }
+    }
+
     /// All devices of the account.
     public func devices() async throws -> [Device] {
-        struct Answer: Decodable {
-            struct Entry: Decodable { var id, name: String; var last_seen_at: Int64? }
-            var devices: [Entry]
-            var this: String
-        }
-        let answer = try decode(Answer.self, from: try await request("GET", "v1/devices"))
+        let answer = try decode(Devices.self, from: try await request("GET", "v1/devices"))
         return answer.devices.map { Device(id: $0.id, name: $0.name, seenAt: $0.last_seen_at, isThis: $0.id == answer.this) }
     }
 

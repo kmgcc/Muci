@@ -19,6 +19,8 @@ import Observation
 public final class StoreDeviceSyncService {
     public struct State: Equatable {
         public var address: URL
+        /// What the service calls itself.
+        public var name: String?
         /// The listener let it begin. Until then nothing is exchanged.
         public var hasBegun = false
         public var isSyncing = false
@@ -48,6 +50,8 @@ public final class StoreDeviceSyncService {
     @ObservationIgnored private var running: [String: Task<Void, Never>] = [:]
     /// Asked for while a round was under way.
     @ObservationIgnored private var again: Set<String> = []
+    /// Where each was reached last, by the server's ID.
+    @ObservationIgnored private var reached: [String: URL] = [:]
     @ObservationIgnored private var following: [Task<Void, Never>] = []
     @ObservationIgnored private var isStopped = false
     @ObservationIgnored private var appObserver: (any NSObjectProtocol)?
@@ -65,7 +69,7 @@ public final class StoreDeviceSyncService {
 
     func start() async {
         for sync in await known() {
-            states[sync.serverID] = State(address: sync.url, hasBegun: sync.startedAt != nil, syncedAt: sync.syncedAt.map { Date(timeIntervalSince1970: Double($0) / 1000) })
+            states[sync.serverID] = State(address: sync.url, name: await place(of: sync)?.name, hasBegun: sync.startedAt != nil, syncedAt: sync.syncedAt.map { Date(timeIntervalSince1970: Double($0) / 1000) })
             syncNow(sync.serverID)
         }
         followChanges()
@@ -133,7 +137,7 @@ public final class StoreDeviceSyncService {
         for route in server.routes {
             for scheme in route.scheme == "https" ? ["https", "http"] : ["http"] {
                 guard !Task.isCancelled, let address = Self.address(host: route.host(), scheme: scheme) else { continue }
-                if (try? await MuciSyncService.isThere(address, timeout: 3)) == true { return address }
+                if (try? await MuciSyncService.info(address, timeout: 3)) != nil { return address }
             }
         }
         return nil
@@ -161,7 +165,7 @@ public final class StoreDeviceSyncService {
     /// have; the library is backed up before they meet for the first time.
     public func connect(_ server: ServerRecord, to address: URL) async throws {
         guard let session, !isStopped else { throw StoreLibrarySessionError.closed }
-        guard try await MuciSyncService.isThere(address) else { throw DeviceSyncProblem.otherService }
+        guard let info = try await MuciSyncService.info(address) else { throw DeviceSyncProblem.otherService }
         let passwords = passwords, tokens = tokens, id = server.id
         let password: String
         do { password = try await offMain { try passwords.read(id) } } catch { throw DeviceSyncProblem.wrongSignIn }
@@ -180,7 +184,9 @@ public final class StoreDeviceSyncService {
         if earlier == nil { _ = try await session.read { try $0.createBackup() } }
         try await offMain { [sync] in try tokens.save(connection.token, for: sync.id) }
         try await session.write { [sync] in try await $0.saveDeviceSync(sync) }
-        states[id] = State(address: address, hasBegun: sync.startedAt != nil, syncedAt: states[id]?.syncedAt)
+        reached[id] = nil
+        states[id] = State(address: address, name: info.name, hasBegun: sync.startedAt != nil, syncedAt: states[id]?.syncedAt)
+        await keepPlace(of: sync, info)
         syncNow(id)
     }
 
@@ -226,7 +232,11 @@ public final class StoreDeviceSyncService {
             try? await service.disconnect(sync.deviceID)
             service.close()
         }
-        try await session.write { try await $0.removeDeviceSync(sync.id) }
+        try await session.write {
+            try await $0.removeDeviceSync(sync.id)
+            _ = try await $0.setSetting(Place.key(sync), nil)
+        }
+        reached[server] = nil
         try? await offMain { tokens.remove(sync.id) }
         states[server] = nil
     }
@@ -277,6 +287,10 @@ public final class StoreDeviceSyncService {
             Log.info("[DeviceSync] received \(report.received), sent \(report.sent), on the server \(report.unneeded)\(report.isIncomplete ? ", to be continued" : "")", category: .library)
         }
         if looksAgain { await servers?.lookAgainForLyrics(on: server) }
+        // Its addresses may be others by now.
+        guard let sync = await known().first(where: { $0.serverID == server }) else { return }
+        if !looksAgain, await place(of: sync) != nil { return }
+        if let info = try? await MuciSyncService.info(reached[server] ?? sync.url) { await keepPlace(of: sync, info) }
     }
 
     /// Runs `body` with the service at the first address that answers.
@@ -285,17 +299,54 @@ public final class StoreDeviceSyncService {
         let tokens = tokens, token: String
         do { token = try await offMain { try tokens.read(sync.id) } } catch { throw DeviceSyncProblem.signedOut }
         var problem = DeviceSyncProblem.unreachable
-        for (index, address) in await addresses(of: sync).enumerated() {
+        let place = await place(of: sync)
+        var ways = await addresses(of: sync)
+        // Connected by HTTPS, the token is never sent without it.
+        if sync.url.scheme != "https" {
+            for other in place?.addresses ?? [] where !ways.contains(other) { ways.append(other) }
+        }
+        // The one that answered last answers first.
+        if let last = reached[server], let index = ways.firstIndex(of: last) { ways.insert(ways.remove(at: index), at: 0) }
+        for address in ways {
             try Task.checkCancellation()
             do {
                 // Elsewhere something else may have this port: the token is only for Muci Sync.
-                if index > 0, try await !MuciSyncService.isThere(address, timeout: 3) { continue }
+                if address != sync.url {
+                    guard let info = try await MuciSyncService.info(address, timeout: 3), place?.id == nil || info.id == place?.id else { continue }
+                }
                 let service = MuciSyncService(address: address, token: token)
                 defer { service.close() }
-                return try await body(store, sync, service)
+                let value = try await body(store, sync, service)
+                reached[server] = address
+                return value
             } catch let error as DeviceSyncProblem where [.unreachable, .offline].contains(error) { problem = error }
         }
         throw problem
+    }
+
+    /// Which service it is, and by what other addresses it can be reached.
+    private nonisolated struct Place: Codable {
+        var id, name: String?
+        var addresses: [URL]
+
+        static func key(_ sync: DeviceSync) -> String { "device_sync.place.\(sync.id)" }
+    }
+
+    private func place(of sync: DeviceSync) async -> Place? {
+        guard case .text(let text)? = try? await session?.read({ try $0.setting(Place.key(sync)) }) else { return nil }
+        return try? JSONDecoder().decode(Place.self, from: Data(text.utf8))
+    }
+
+    /// Without it the service is still reached where it was connected.
+    private func keepPlace(of sync: DeviceSync, _ info: MuciSyncService.Info) async {
+        let tokens = tokens
+        guard info.id != nil, let session, let token = try? await offMain({ try tokens.read(sync.id) }) else { return }
+        let service = MuciSyncService(address: reached[sync.serverID] ?? sync.url, token: token)
+        defer { service.close() }
+        guard let addresses = try? await service.addresses(),
+              let data = try? JSONEncoder().encode(Place(id: info.id, name: info.name, addresses: addresses)) else { return }
+        _ = try? await session.write { try await $0.setSetting(Place.key(sync), .text(String(decoding: data, as: UTF8.self))) }
+        states[sync.serverID]?.name = info.name
     }
 
     /// On another network the host goes by another address, as the music
