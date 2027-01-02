@@ -144,6 +144,28 @@ private extension Mac {
         #expect(try b.items(b.store.customOrder(.album(b.id("album", of: 1)))) == ["4", "1"])
     }
 
+    /// Which of two albums of one title came first differs between Macs, and
+    /// with it how each library names them.
+    @Test func albumsOfOneTitleAreToldApartByTheirArtist() async throws {
+        let macs = try await macs(), (a, b) = (macs[0], macs[1])
+        func song(_ id: Int, _ artist: String) -> ServerSong {
+            ServerSong(id: "\(id)", title: "Song \(id)", artists: [artist], album: "Live", albumArtists: [artist], milliseconds: 1000, bytes: 1000)
+        }
+        _ = try await a.store.putServerSongs([song(21, "One"), song(22, "Two")], server: a.server)
+        _ = try await b.store.putServerSongs([song(22, "Two")], server: b.server)
+        _ = try await b.store.putServerSongs([song(21, "One")], server: b.server)
+        try await a.store.setAlbumMetadata([a.id("album", of: 21)], [.description: .text("By One")], source: .user(at: 5))
+        try await a.store.setAlbumMetadata([a.id("album", of: 22)], [.description: .text("By Two")], source: .user(at: 5))
+        try await settle(a, b)
+        for (item, text) in [(21, "By One"), (22, "By Two")] {
+            let album = try b.id("album", of: item)
+            #expect(try await b.store.pool.read {
+                try String.fetchOne($0, sql: "SELECT value FROM metadata_value WHERE entity_type = 'album' AND entity_id = ? AND field = 'description'", arguments: [album])
+            } == text)
+        }
+        #expect(try await b.store.pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM device_sync_record WHERE is_waiting = 1") } == 0)
+    }
+
     // MARK: Recordings and removals
 
     @Test func whatTheUserJoinedOrTookApartStaysSo() async throws {

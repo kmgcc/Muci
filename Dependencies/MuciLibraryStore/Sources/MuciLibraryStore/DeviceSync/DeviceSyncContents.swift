@@ -299,7 +299,7 @@ struct DeviceSyncLibrary {
             SELECT ml.remote_item_id AS key, t.id FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
             WHERE ml.server_id = ? AND ml.remote_item_id IN (SELECT value FROM json_each(?))
             """, [server, list])
-        case "album": try rows("SELECT canonical_key AS key, id FROM album WHERE canonical_key IN (SELECT value FROM json_each(?))", [list])
+        case "album": []
         case "playlist": try rows("""
             SELECT remote_playlist_id AS key, playlist_id AS id FROM server_playlist WHERE server_id = ? AND remote_playlist_id IN (SELECT value FROM json_each(?))
             """, [server, list])
@@ -308,6 +308,12 @@ struct DeviceSyncLibrary {
             return try row("SELECT \(Self.artistKey) AS key, id FROM artist WHERE canonical_name = ? AND disambiguation = ?", [parts[0], parts.count > 1 ? parts[1] : ""])
         }
         default: []
+        }
+        if type == "album" {
+            return try keys.reduce(into: [:]) { result, key in
+                let parts = key.split(separator: Self.separator, maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                if parts.count > 1 { result[key] = try albumID(title: parts[0], artist: parts[1]) }
+            }
         }
         return found.reduce(into: [:]) { $0[$1["key"]] = $1["id"] }
     }
@@ -323,7 +329,7 @@ struct DeviceSyncLibrary {
               JOIN track t ON t.id = ta.track_id JOIN media_location ml ON ml.media_asset_id = t.media_asset_id WHERE ta.artist_id = a.id AND ml.server_id = ?)
             """, [list, server])
         case "album": try rows("""
-            SELECT canonical_key AS key, id FROM album a WHERE id IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM track t
+            SELECT canonical_key, primary_artist_canonical_name AS artist, id FROM album a WHERE id IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM track t
               JOIN media_location ml ON ml.media_asset_id = t.media_asset_id WHERE t.album_id = a.id AND ml.server_id = ?)
             """, [list, server])
         case "playlist": try rows("""
@@ -332,7 +338,25 @@ struct DeviceSyncLibrary {
             """, [list, server])
         default: []
         }
+        if type == "album" {
+            return try found.reduce(into: [:]) { result, row in
+                let title = LibraryText.titleKey(ofGroupKey: row["canonical_key"]), artist: String = row["artist"], id: String = row["id"]
+                if try albumID(title: title, artist: artist) == id { result[id] = title + String(Self.separator) + artist }
+            }
+        }
         return found.reduce(into: [:]) { $0[$1["id"]] = $1["key"] }
+    }
+
+    private static let separator: Character = "\u{1F}"
+
+    /// Devices know an album by its title and artist. `canonical_key` also
+    /// depends on which of several albums of one title came first. Of two
+    /// that are alike in both, one is shared.
+    private func albumID(title: String, artist: String) throws -> String? {
+        try row("""
+            SELECT id FROM album WHERE canonical_key IN (?1, ?1 || '•albumartist:' || ?2, ?1 || '•artistcluster:' || ?2)
+              AND primary_artist_canonical_name = ?2 ORDER BY canonical_key LIMIT 1
+            """, [title, artist])?["id"]
     }
 
     // MARK: What is here

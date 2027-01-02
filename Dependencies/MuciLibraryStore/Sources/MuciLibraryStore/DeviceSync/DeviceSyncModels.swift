@@ -5,7 +5,7 @@ import Foundation
 public struct DeviceSync: Sendable, Equatable, Identifiable {
     /// The kinds of data this version reads. Raised when one is added, so
     /// that what was passed over is read once more.
-    public static let format = 1
+    public static let format = 2
 
     public var id: String
     public var kind: String

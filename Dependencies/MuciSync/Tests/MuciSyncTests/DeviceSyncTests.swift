@@ -91,8 +91,8 @@ struct Mac: Sendable {
                 UNION ALL SELECT 'aligned ' || ml.remote_item_id || x.motion_hash || coalesce(x.offset_ms, '-') || x.matched FROM motion_alignment x JOIN media_location ml USING (media_asset_id)
                 UNION ALL SELECT 'artist ' || a.canonical_name || v.field || v.value || v.selected_by FROM artist a JOIN metadata_value v ON v.entity_id = a.id
                 UNION ALL SELECT 'artist ' || a.canonical_name || coalesce(l.resource_hash, '-') || l.selected_by FROM artist a JOIN resource_link l ON l.owner_id = a.id
-                UNION ALL SELECT 'album ' || a.canonical_key || v.field || v.value || v.selected_by FROM album a JOIN metadata_value v ON v.entity_id = a.id
-                UNION ALL SELECT 'album ' || a.canonical_key || coalesce(l.resource_hash, '-') || l.selected_by FROM album a JOIN resource_link l ON l.owner_id = a.id
+                UNION ALL SELECT 'album ' || a.display_title || a.primary_artist_canonical_name || v.field || v.value || v.selected_by FROM album a JOIN metadata_value v ON v.entity_id = a.id
+                UNION ALL SELECT 'album ' || a.display_title || a.primary_artist_canonical_name || coalesce(l.resource_hash, '-') || l.selected_by FROM album a JOIN resource_link l ON l.owner_id = a.id
                 ORDER BY 1
                 """)
         }
