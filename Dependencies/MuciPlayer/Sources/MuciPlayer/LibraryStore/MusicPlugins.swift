@@ -14,7 +14,7 @@ import PluginKit
 /// Whether songs can come from music servers. Until that is finished, only the
 /// "Muci Dev sources" App offers it; every other one works with local files.
 public nonisolated enum MusicServers {
-    public static let areOffered = Bundle.main.bundleIdentifier == "kmgccc.player.dev.sources"
+    public static let areOffered = Bundle.main.bundleIdentifier?.hasPrefix("kmgccc.player.dev.sources") == true
 }
 
 /// A kind of music source, as offered wherever one is added.
