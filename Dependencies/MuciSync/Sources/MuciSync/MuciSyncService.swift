@@ -168,7 +168,9 @@ public struct MuciSyncService: DeviceSyncService {
 
     public func file(_ hash: String, to place: URL) async throws {
         let found: URL, response: URLResponse
-        do { (found, response) = try await session.download(for: request("GET", "v1/files/" + hash, [], type: nil)) } catch { throw Self.problem(error) }
+        do {
+            (found, response) = try await Self.permitted { try await session.download(for: request("GET", "v1/files/" + hash, [], type: nil)) }
+        } catch { throw Self.problem(error) }
         defer { try? FileManager.default.removeItem(at: found) }
         try Self.check(response) { (try? Data(contentsOf: found)) ?? Data() }
         try FileManager.default.moveItem(at: found, to: place)
@@ -180,7 +182,9 @@ public struct MuciSyncService: DeviceSyncService {
         case .file(let url):
             let data: Data, response: URLResponse
             do {
-                (data, response) = try await session.upload(for: request("PUT", "v1/files/" + hash, [], type: "application/octet-stream"), fromFile: url)
+                (data, response) = try await Self.permitted {
+                    try await session.upload(for: request("PUT", "v1/files/" + hash, [], type: "application/octet-stream"), fromFile: url)
+                }
             } catch { throw Self.problem(error) }
             try Self.check(response) { data }
         }
@@ -225,10 +229,20 @@ public struct MuciSyncService: DeviceSyncService {
         let request = request(method, path, query, type: body == nil ? nil : type)
         let data: Data, response: URLResponse
         do {
-            (data, response) = if let body { try await session.upload(for: request, from: body) } else { try await session.data(for: request) }
+            (data, response) = try await Self.permitted {
+                if let body { try await session.upload(for: request, from: body) } else { try await session.data(for: request) }
+            }
         } catch { throw Self.problem(error) }
         try Self.check(response) { data }
         return data
+    }
+
+    /// macOS now and then fails to read the App's exception for Tailscale
+    /// addresses and refuses one request. A public address is refused again.
+    private static func permitted<T>(_ send: () async throws -> T) async throws -> T {
+        do { return try await send() } catch let error as URLError where error.code == .appTransportSecurityRequiresSecureConnection {
+            return try await send()
+        }
     }
 
     private static func problem(_ error: any Error) -> any Error {

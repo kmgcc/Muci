@@ -92,7 +92,13 @@ public final class SourceTransport: PluginHost, @unchecked Sendable {
     public func send(_ request: PluginRequest) async throws -> PluginResponse {
         let data: Data, response: URLResponse
         do {
-            (data, response) = try await session.data(for: urlRequest(for: request))
+            let request = try await urlRequest(for: request)
+            do { (data, response) = try await session.data(for: request) } catch let error as URLError
+                where error.code == .appTransportSecurityRequiresSecureConnection {
+                // macOS now and then fails to read the App's exception for Tailscale
+                // addresses and refuses one request. A public address is refused again.
+                (data, response) = try await session.data(for: request)
+            }
         } catch let error as URLError {
             // Only the kind of trouble; the error carries the address, which may hold a sign-in token.
             switch error.code {
