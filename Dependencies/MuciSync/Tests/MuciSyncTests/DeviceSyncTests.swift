@@ -5,7 +5,7 @@ import Testing
 @testable import MuciSync
 
 /// A Mac with its own library of the same server.
-private struct Mac: Sendable {
+struct Mac: Sendable {
     let store: LibraryStore
     let service: any DeviceSyncService
 
@@ -26,7 +26,7 @@ private struct Mac: Sendable {
     func list(_ songs: ClosedRange<Int>, removesGone: Bool = false) async throws {
         let server = try server
         _ = try await store.putServerSongs(songs.map {
-            ServerSong(id: "\($0)", title: "Song \($0)", artists: ["Artist \($0 % 3)"], album: "Album \($0 % 3)", milliseconds: Int64($0) * 10_000)
+            ServerSong(id: "\($0)", title: "Song \($0)", artists: ["Artist \($0 % 3)"], album: "Album \($0 % 3)", milliseconds: Int64($0) * 10_000, bytes: Int64($0) * 1000)
         }, server: server)
         try await store.finishServerCatalog(server, listed: Set(songs.map(String.init)), removesGone: removesGone)
     }
@@ -69,6 +69,26 @@ private struct Mac: Sendable {
                 FROM track t JOIN media_location ml USING (media_asset_id)
                 UNION ALL SELECT 'link ' || ml.remote_item_id || l.role || coalesce(l.resource_hash, '-') || l.selected_by
                 FROM resource_link l JOIN track t ON t.id = l.owner_id JOIN media_location ml USING (media_asset_id)
+                UNION ALL SELECT 'stats ' || ml.remote_item_id || '|' || s.play_count || '|' || s.complete_play_count || '|' || s.skip_count || '|' || s.quick_skip_count
+                  || '|' || s.total_played_ms || '|' || coalesce(s.last_played_at, '') || '|' || s.like_state || '|' || coalesce(s.counted_from, '')
+                FROM track_stats s JOIN track t ON t.id = s.track_id JOIN media_location ml USING (media_asset_id)
+                WHERE s.play_count + s.total_played_ms + s.skip_count != 0 OR s.like_state != 'none'
+                UNION ALL SELECT 'play ' || event_uuid || '|' || played_at || '|' || coalesce(played_ms, '') || '|' || coalesce(title, '') || '|' || remote_item_id || '|' || (track_id IS NULL)
+                FROM playback_event WHERE remote_item_id IS NOT NULL
+                UNION ALL SELECT 'sort ' || scope_type || sort_key || sort_order FROM collection_order
+                UNION ALL SELECT 'number ' || ml.remote_item_id || n.number FROM album_track_number n JOIN track t ON t.id = n.track_id JOIN media_location ml USING (media_asset_id)
+                UNION ALL SELECT 'version ' || (SELECT group_concat(k, ',') FROM (SELECT ml.remote_item_id AS k FROM recording_version v JOIN track t ON t.id = v.track_id
+                  JOIN media_location ml USING (media_asset_id) WHERE v.recording_id = r.recording_id ORDER BY 1)) FROM (SELECT DISTINCT recording_id FROM recording_version) r
+                UNION ALL SELECT 'apart ' || min(a.remote_item_id, b.remote_item_id) || ',' || max(a.remote_item_id, b.remote_item_id) FROM recording_separation s
+                  JOIN track t ON t.id = s.track_id JOIN media_location a ON a.media_asset_id = t.media_asset_id
+                  JOIN track o ON o.id = s.other_id JOIN media_location b ON b.media_asset_id = o.media_asset_id
+                UNION ALL SELECT 'removed ' || remote_item_id FROM server_removed_item
+                UNION ALL SELECT 'match ' || ml.remote_item_id || x.provider || x.value FROM track_external_id x JOIN track t ON t.id = x.owner_id JOIN media_location ml USING (media_asset_id)
+                UNION ALL SELECT 'video ' || ml.remote_item_id || l.variant || coalesce(l.motion_hash, '-') || coalesce(l.loop_start_ms, '') || l.selected_by
+                FROM motion_link l JOIN track t ON t.id = l.owner_id JOIN media_location ml USING (media_asset_id)
+                UNION ALL SELECT 'measured ' || ml.remote_item_id || x.kind || x.algorithm_version || CAST(x."values" AS TEXT)
+                FROM audio_analysis x JOIN media_location ml USING (media_asset_id)
+                UNION ALL SELECT 'aligned ' || ml.remote_item_id || x.motion_hash || coalesce(x.offset_ms, '-') || x.matched FROM motion_alignment x JOIN media_location ml USING (media_asset_id)
                 UNION ALL SELECT 'artist ' || a.canonical_name || v.field || v.value || v.selected_by FROM artist a JOIN metadata_value v ON v.entity_id = a.id
                 UNION ALL SELECT 'artist ' || a.canonical_name || coalesce(l.resource_hash, '-') || l.selected_by FROM artist a JOIN resource_link l ON l.owner_id = a.id
                 UNION ALL SELECT 'album ' || a.canonical_key || v.field || v.value || v.selected_by FROM album a JOIN metadata_value v ON v.entity_id = a.id
@@ -79,11 +99,11 @@ private struct Mac: Sendable {
     }
 }
 
-private let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
+let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
 
 /// Until nothing moves any more, then once more on each: nothing may be sent
 /// back and forth.
-private func settle(_ macs: Mac...) async throws {
+func settle(_ macs: Mac...) async throws {
     for _ in 1...3 { for mac in macs { try await mac.sync() } }
     for mac in macs {
         let report = try await mac.sync()
@@ -91,10 +111,13 @@ private func settle(_ macs: Mac...) async throws {
         #expect(try !mac.store.hasDeviceSyncChanges("S"))
     }
     let first = try macs[0].everything()
-    for mac in macs.dropFirst() { #expect(try mac.everything() == first) }
+    for mac in macs.dropFirst() {
+        let other = try mac.everything()
+        #expect(other == first, "\(other.filter { !first.contains($0) }) instead of \(first.filter { !other.contains($0) })")
+    }
 }
 
-private func online(_ provider: String = "qq", at time: Int64 = 1000) -> ValueSource { .network(provider: provider, itemID: "9", confidence: 0.9, at: time) }
+func online(_ provider: String = "qq", at time: Int64 = 1000) -> ValueSource { .network(provider: provider, itemID: "9", confidence: 0.9, at: time) }
 
 @Suite struct DeviceSyncTests {
     private func macs(_ count: Int = 2) async throws -> [Mac] {

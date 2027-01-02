@@ -11,7 +11,9 @@ public protocol DeviceSyncService: Sendable {
     /// One answer for each change, in order.
     func send(_ changes: [DeviceSyncChange], epoch: String) async throws -> [DeviceSyncAnswer]
     func file(_ hash: String) async throws -> Data
-    func sendFile(_ hash: String, _ data: Data) async throws
+    /// Writes the file to `place`; videos are not held in memory.
+    func file(_ hash: String, to place: URL) async throws
+    func sendFile(_ hash: String, _ content: DeviceSyncContent) async throws
 }
 
 public struct DeviceSyncPage: Sendable {
@@ -37,6 +39,8 @@ public enum DeviceSyncAnswer: Sendable {
 
 public enum DeviceSyncProblem: Error, Equatable {
     case unreachable
+    /// This Mac has no network.
+    case offline
     /// Something else answers at this address.
     case otherService
     case needsSecureAddress
@@ -48,5 +52,7 @@ public enum DeviceSyncProblem: Error, Equatable {
     /// The position is no longer known; everything has to be read again.
     case resync
     case noSpace, tooLarge, notFound
+    /// The disk of this Mac is full.
+    case noSpaceHere
     case failed(String)
 }

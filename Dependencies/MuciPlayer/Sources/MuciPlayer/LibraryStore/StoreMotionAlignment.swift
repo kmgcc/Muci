@@ -9,8 +9,10 @@
 import AVFoundation
 import Foundation
 import MuciBackgroundWork
+import MuciFoundation
 import MuciLibraryStore
 import MuciModels
+import PluginKit
 
 @MainActor
 public final class StoreMotionAlignment: MotionOffsetProviding {
@@ -28,6 +30,10 @@ public final class StoreMotionAlignment: MotionOffsetProviding {
     /// What the listed items stand for.
     private var works: [String: AlignmentWork] = [:]
 
+    /// Server songs that were looked at, one after the other.
+    private var arrived: Set<RemoteTrackID> = []
+    private var aligning: Task<Void, Never>?
+
     private nonisolated static let version = 1
 
     init(session: StoreLibrarySession, playback: StorePlaybackStack, libraryID: UUID, owner: BackgroundWorkOwner, scheduler: BackgroundWorkScheduler) {
@@ -43,7 +49,10 @@ public final class StoreMotionAlignment: MotionOffsetProviding {
     }
 
     func start() { source.start() }
-    func close() { source.close() }
+    func close() {
+        source.close()
+        aligning?.cancel()
+    }
 
     func apply(_ event: ChangeEvent) {
         source.apply(event)
@@ -93,23 +102,12 @@ public final class StoreMotionAlignment: MotionOffsetProviding {
         do {
             guard let audio = try await playback.openAudio(work.trackID, session: session) else { throw CocoaError(.fileReadNoSuchFile) }
             defer { audio.lease.release() }
-            let worker = Task.detached(priority: context.taskPriority) { () throws -> Double? in
-                try await context.checkpoint()
-                // A video without sound matches nothing.
-                guard try await !AVURLAsset(url: work.motionURL).loadTracks(withMediaType: .audio).isEmpty else { return nil }
-                return try await MotionAudioAligner.alignment(song: audio.url, video: work.motionURL, songDuration: audio.duration) {
-                    try await context.checkpoint()
-                }
+            let worker = Task.detached(priority: context.taskPriority) {
+                try await Self.offset(of: audio.url, duration: audio.duration, in: work.motionURL) { try await context.checkpoint() }
             }
             let offset = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-            try await session.read { store in
-                try store.recordAlignment(work.target, motionHash: work.motionHash, algorithmVersion: Self.version,
-                                          offsetMs: offset.map { Int64(($0 * 1000).rounded()) }, matched: offset != nil, confidence: nil)
-                try store.completeJob(job.id, generation: generation)
-            }
-            if let track = UUID(uuidString: work.trackID) {
-                known[Key(track: track, motion: work.motionHash)] = offset.map(Known.offset) ?? Known.none
-            }
+            try await keep(offset, for: work)
+            try await session.read { try $0.completeJob(job.id, generation: generation) }
             return .completed
         } catch {
             let isStopped = Task.isCancelled || context.isCancelled || error is CancellationError || error is StoreLibrarySessionError
@@ -121,6 +119,55 @@ public final class StoreMotionAlignment: MotionOffsetProviding {
                 }
             }.value
             return isStopped ? .cancelled : .failed(message)
+        }
+    }
+
+    private func keep(_ offset: Double?, for work: AlignmentWork) async throws {
+        try await session.read {
+            _ = try $0.recordAlignment(work.target, motionHash: work.motionHash, algorithmVersion: Self.version,
+                                       offsetMs: offset.map { Int64(($0 * 1000).rounded()) }, matched: offset != nil, confidence: nil)
+        }
+        if let track = UUID(uuidString: work.trackID) {
+            known[Key(track: track, motion: work.motionHash)] = offset.map(Known.offset) ?? Known.none
+        }
+    }
+
+    private nonisolated static func offset(of song: URL, duration: Double, in video: URL, checkpoint: @escaping @Sendable () async throws -> Void) async throws -> Double? {
+        try await checkpoint()
+        // A video without sound matches nothing.
+        guard try await !AVURLAsset(url: video).loadTracks(withMediaType: .audio).isEmpty else { return nil }
+        return try await MotionAudioAligner.alignment(song: song, video: video, songDuration: duration, checkpoint: checkpoint)
+    }
+
+    // MARK: Songs from servers
+
+    /// All of a song is here for now: the time to find it in its video.
+    func songArrived(_ song: RemoteTrackID, at file: URL) {
+        guard arrived.insert(song).inserted else { return }
+        aligning = Task { [weak self, session, aligning] in
+            await aligning?.value
+            guard !Task.isCancelled, let (works, seconds, type) = try? await session.read({ store -> ([AlignmentWork], Double, String)? in
+                guard let target = try store.analysisTarget(server: song.source.rawValue, item: song.item),
+                      let item = try store.playbackSnapshots([target.trackID]).value.first else { return nil }
+                return (try store.alignmentBacklog(currentVersion: Self.version, limit: 4, track: target.trackID).items, Double(item.durationMs) / 1000, item.format ?? "")
+            }), !works.isEmpty else { return }
+            // Its own copy, under an ending that says what it is: the file may
+            // be cleared away at any time. On the same volume it takes no space.
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent("Align-\(UUID().uuidString)").appendingPathExtension(type)
+            guard (try? await offMain { try FileManager.default.copyItem(at: file, to: copy) }) != nil else {
+                self?.arrived.remove(song)
+                return
+            }
+            defer { try? FileManager.default.removeItem(at: copy) }
+            for work in works {
+                let worker = Task.detached(priority: .utility) {
+                    try await Self.offset(of: copy, duration: seconds, in: work.motionURL) { try Task.checkCancellation() }
+                }
+                do {
+                    let offset = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                    try await self?.keep(offset, for: work)
+                } catch { Log.debug("[MotionAlignment] server song not aligned: \(error)", category: .library) }
+            }
         }
     }
 }

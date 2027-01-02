@@ -6,6 +6,7 @@
 //  (DeviceSyncRound) after a change here and every few minutes.
 //
 
+import AppKit
 import CryptoKit
 import Foundation
 import MuciFoundation
@@ -18,7 +19,12 @@ import Observation
 public final class StoreDeviceSyncService {
     public struct State: Equatable {
         public var address: URL
+        /// The listener let it begin. Until then nothing is exchanged.
+        public var hasBegun = false
         public var isSyncing = false
+        /// Of the round under way.
+        public var received = 0
+        public var sent = 0
         var problem: DeviceSyncProblem?
         public var syncedAt: Date?
 
@@ -44,6 +50,10 @@ public final class StoreDeviceSyncService {
     @ObservationIgnored private var again: Set<String> = []
     @ObservationIgnored private var following: [Task<Void, Never>] = []
     @ObservationIgnored private var isStopped = false
+    @ObservationIgnored private var appObserver: (any NSObjectProtocol)?
+    /// Back at the Mac, news are fetched if the last ones are this old.
+    private static let returnInterval: TimeInterval = 60
+    private static let day: Int64 = 24 * 3600 * 1000
 
     init(session: StoreLibrarySession, servers: StoreServerService, passwords: ServerPasswords = ServerPasswords(),
          tokens: ServerPasswords = ServerPasswords(service: "\(Bundle.main.bundleIdentifier ?? "kmgccc.player").device-sync")) {
@@ -55,15 +65,24 @@ public final class StoreDeviceSyncService {
 
     func start() async {
         for sync in await known() {
-            states[sync.serverID] = State(address: sync.url, syncedAt: sync.syncedAt.map { Date(timeIntervalSince1970: Double($0) / 1000) })
+            states[sync.serverID] = State(address: sync.url, hasBegun: sync.startedAt != nil, syncedAt: sync.syncedAt.map { Date(timeIntervalSince1970: Double($0) / 1000) })
             syncNow(sync.serverID)
         }
         followChanges()
+        guard !isStopped else { return }
+        appObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                for (server, state) in self.states where state.syncedAt.map({ -$0.timeIntervalSinceNow > Self.returnInterval }) ?? true { self.syncNow(server) }
+            }
+        }
     }
 
     func stop() async {
         isStopped = true
         again = []
+        if let appObserver { NotificationCenter.default.removeObserver(appObserver) }
+        appObserver = nil
         let tasks = following + Array(running.values)
         tasks.forEach { $0.cancel() }
         for task in tasks { await task.value }
@@ -104,7 +123,7 @@ public final class StoreDeviceSyncService {
 
     /// A music server answers again, and so may what runs beside it.
     func wake() {
-        for (server, state) in states where [.unreachable, .serverUnreachable].contains(state.problem) { syncNow(server) }
+        for (server, state) in states where [.unreachable, .offline, .serverUnreachable].contains(state.problem) { syncNow(server) }
     }
 
     // MARK: Connecting
@@ -161,8 +180,35 @@ public final class StoreDeviceSyncService {
         if earlier == nil { _ = try await session.read { try $0.createBackup() } }
         try await offMain { [sync] in try tokens.save(connection.token, for: sync.id) }
         try await session.write { [sync] in try await $0.saveDeviceSync(sync) }
-        states[id] = State(address: address, syncedAt: states[id]?.syncedAt)
+        states[id] = State(address: address, hasBegun: sync.startedAt != nil, syncedAt: states[id]?.syncedAt)
         syncNow(id)
+    }
+
+    /// What the first round would move.
+    public func outlook(_ server: String) async throws -> DeviceSyncOutlook {
+        try await reach(server) { [servers] store, sync, service in
+            try await DeviceSyncRound(sync.id, in: store, with: service) { [weak servers] in try await servers?.has($0, on: server) }.outlook()
+        }
+    }
+
+    public func begin(_ server: String) async throws {
+        guard let session, let sync = await known().first(where: { $0.serverID == server }) else { throw StoreLibrarySessionError.closed }
+        try await session.write { try await $0.beginDeviceSync(sync.id) }
+        states[server]?.hasBegun = true
+        syncNow(server)
+    }
+
+    // MARK: Devices
+
+    /// All devices of the account, this one first.
+    public func devices(_ server: String) async throws -> [MuciSyncService.Device] {
+        try await reach(server) { _, _, service in try await service.devices() }
+            .sorted { $0.isThis != $1.isThis ? $0.isThis : ($0.seenAt ?? 0) > ($1.seenAt ?? 0) }
+    }
+
+    /// It has to sign in again; what it has stays there.
+    public func remove(_ device: MuciSyncService.Device, from server: String) async throws {
+        try await reach(server) { _, _, service in try await service.disconnect(device.id) }
     }
 
     public static func message(for error: any Error) -> String { (error as? DeviceSyncProblem)?.explanation ?? "未能完成，请再试一次" }
@@ -188,12 +234,14 @@ public final class StoreDeviceSyncService {
     // MARK: Syncing
 
     public func syncNow(_ server: String) {
-        guard !isStopped, states[server] != nil else { return }
+        guard !isStopped, states[server]?.hasBegun == true else { return }
         guard running[server] == nil else {
             again.insert(server)
             return
         }
         states[server]?.isSyncing = true
+        states[server]?.received = 0
+        states[server]?.sent = 0
         running[server] = Task(priority: .utility) { [weak self] in
             var problem: DeviceSyncProblem?, isDone = false
             do {
@@ -201,7 +249,7 @@ public final class StoreDeviceSyncService {
                 isDone = true
             } catch is CancellationError {
             } catch {
-                problem = error as? DeviceSyncProblem ?? .failed(String(describing: error))
+                problem = LibraryStoreError.isOutOfSpace(error) ? .noSpaceHere : error as? DeviceSyncProblem ?? .failed(String(describing: error))
                 Log.warning("[DeviceSync] not synced: \(error)", category: .library)
             }
             guard let self else { return }
@@ -214,26 +262,40 @@ public final class StoreDeviceSyncService {
     }
 
     private func round(_ server: String) async throws {
-        guard let store = session?.store, let sync = await known().first(where: { $0.serverID == server }) else { return }
+        var looksAgain = false
+        let report = try await reach(server) { [servers] store, sync, service in
+            looksAgain = sync.comparedAt.map { LibraryStore.nowMs() - $0 > Self.day } ?? false
+            return try await DeviceSyncRound(sync.id, in: store, with: service, progress: { report in
+                Task { @MainActor [weak self] in
+                    guard self?.states[server]?.isSyncing == true else { return }
+                    self?.states[server]?.received = report.received
+                    self?.states[server]?.sent = report.sent
+                }
+            }) { [weak servers] in try await servers?.has($0, on: server) }.run()
+        }
+        if !report.isEmpty {
+            Log.info("[DeviceSync] received \(report.received), sent \(report.sent), on the server \(report.unneeded)\(report.isIncomplete ? ", to be continued" : "")", category: .library)
+        }
+        if looksAgain { await servers?.lookAgainForLyrics(on: server) }
+    }
+
+    /// Runs `body` with the service at the first address that answers.
+    private func reach<Value: Sendable>(_ server: String, _ body: (LibraryStore, DeviceSync, MuciSyncService) async throws -> Value) async throws -> Value {
+        guard let store = session?.store, !isStopped, let sync = await known().first(where: { $0.serverID == server }) else { throw CancellationError() }
         let tokens = tokens, token: String
         do { token = try await offMain { try tokens.read(sync.id) } } catch { throw DeviceSyncProblem.signedOut }
+        var problem = DeviceSyncProblem.unreachable
         for (index, address) in await addresses(of: sync).enumerated() {
             try Task.checkCancellation()
-            // Elsewhere something else may have this port: the token is only for Muci Sync.
-            if index > 0, try await !MuciSyncService.isThere(address, timeout: 3) { continue }
-            let service = MuciSyncService(address: address, token: token)
-            defer { service.close() }
             do {
-                let report = try await DeviceSyncRound(sync.id, in: store, with: service) { [weak servers] in
-                    try await servers?.has($0, on: server)
-                }.run()
-                if !report.isEmpty {
-                    Log.info("[DeviceSync] received \(report.received), sent \(report.sent), on the server \(report.unneeded)\(report.isIncomplete ? ", to be continued" : "")", category: .library)
-                }
-                return
-            } catch DeviceSyncProblem.unreachable { continue }
+                // Elsewhere something else may have this port: the token is only for Muci Sync.
+                if index > 0, try await !MuciSyncService.isThere(address, timeout: 3) { continue }
+                let service = MuciSyncService(address: address, token: token)
+                defer { service.close() }
+                return try await body(store, sync, service)
+            } catch let error as DeviceSyncProblem where [.unreachable, .offline].contains(error) { problem = error }
         }
-        throw DeviceSyncProblem.unreachable
+        throw problem
     }
 
     /// On another network the host goes by another address, as the music
@@ -252,14 +314,16 @@ public final class StoreDeviceSyncService {
 private nonisolated extension DeviceSyncProblem {
     var explanation: String {
         switch self {
-        case .unreachable: "暂时无法连接 Muci Sync"
+        case .unreachable: "暂时无法连接 Muci Sync，恢复后会继续同步"
+        case .offline: "这台 Mac 没有连接网络，恢复后会继续同步"
         case .otherService: "这个地址没有找到 Muci Sync，请检查地址，并确认它正在运行"
         case .needsSecureAddress: "公网地址需要使用 https"
         case .wrongSignIn: "Navidrome 没有接受这个账号，请先检查音乐服务器的密码"
         case .tooManyAttempts: "登录失败次数过多，请过几分钟再试"
         case .serverUnreachable: "Muci Sync 连不上 Navidrome，请检查它的设置"
         case .signedOut: "这台设备的登录已失效，请重新连接"
-        case .noSpace: "Muci Sync 所在的磁盘空间不足"
+        case .noSpace: "Muci Sync 所在设备的磁盘已满，清理后会继续同步"
+        case .noSpaceHere: "这台 Mac 的磁盘已满，清理后会继续同步"
         case .resync, .tooLarge, .notFound, .failed: "未能完成同步，稍后会再试"
         }
     }

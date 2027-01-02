@@ -23,6 +23,7 @@ public struct DeviceSyncRound: Sendable {
     /// Everything is compared this often, beside what was noted as changed.
     static let compareInterval: Int64 = 24 * 3600 * 1000
     private static let changesAtOnce = 200
+    private static let bytesAtOnce = 8 << 20
     private static let filesAtOnce = 4
     /// Few enough that an edit made meanwhile need not wait.
     private static let arrivalsAtOnce = 50
@@ -33,17 +34,22 @@ public struct DeviceSyncRound: Sendable {
     private let id: String
     private let service: any DeviceSyncService
     private let question: Question
+    private let progress: @Sendable (Report) -> Void
 
-    public init(_ id: String, in store: LibraryStore, with service: any DeviceSyncService, question: @escaping Question) {
+    /// `progress`: how far it has come, now and then.
+    public init(_ id: String, in store: LibraryStore, with service: any DeviceSyncService, progress: @escaping @Sendable (Report) -> Void = { _ in },
+                question: @escaping Question) {
         self.id = id
         self.store = store
         self.service = service
         self.question = question
+        self.progress = progress
     }
 
     public func run() async throws -> Report {
         var report = Report()
         report.received = try await read()
+        progress(report)
         var epoch = ""
         for attempt in 1...Self.attempts {
             guard let sync = try await sync() else { return report }
@@ -57,6 +63,13 @@ public struct DeviceSyncRound: Sendable {
         }
         try await store.noteDeviceSynced(id)
         return report
+    }
+
+    /// What a round would move. The library stays as it is.
+    public func outlook() async throws -> DeviceSyncOutlook {
+        _ = try await read()
+        try await store.compareAllForDeviceSync(id)
+        return try await store.reading { [id] in try $0.deviceSyncOutlook(id) }
     }
 
     private func sync() async throws -> DeviceSync? {
@@ -109,12 +122,16 @@ public struct DeviceSyncRound: Sendable {
         repeat {
             let page = try await store.reading { [id, after] in try $0.deviceSyncArrivals(id, after: after, limit: Self.arrivalsAtOnce) }
             let found = try await inParallel(page.files) { file -> (String, String?)? in
-                let data: Data
-                do { data = try await service.file(file.hash) } catch DeviceSyncProblem.notFound { return nil }
-                if file.isLyrics { return LibraryStore.contentHash(data) == file.hash ? (file.hash, String(decoding: data, as: UTF8.self)) : nil }
-                guard LibraryStore.contentHash(data) == file.hash else { return nil }
-                _ = try await store.reading { try $0.storeArtwork(data: data, ext: file.ext) }
-                return (file.hash, nil)
+                do {
+                    if file.kind == .lyrics {
+                        let data = try await service.file(file.hash)
+                        return LibraryStore.contentHash(data) == file.hash ? (file.hash, String(decoding: data, as: UTF8.self)) : nil
+                    }
+                    let place = FileManager.default.temporaryDirectory.appendingPathComponent("DeviceSync-\(UUID().uuidString)")
+                    defer { try? FileManager.default.removeItem(at: place) }
+                    try await service.file(file.hash, to: place)
+                    return try await store.reading { try $0.keepDeviceSyncFile(file, at: place) } ? (file.hash, nil) : nil
+                } catch DeviceSyncProblem.notFound { return nil }
             }
             try Task.checkCancellation()
             if found.contains(where: { $0 == nil }) { isComplete = false }
@@ -145,8 +162,13 @@ public struct DeviceSyncRound: Sendable {
                 if hasOwn == true { outcomes[index] = .unneeded }
                 if hasOwn == false { sending.append(index) }
             }
-            for start in stride(from: 0, to: sending.count, by: Self.changesAtOnce) {
-                let part = Array(sending[start..<min(start + Self.changesAtOnce, sending.count)])
+            while !sending.isEmpty {
+                var size = 0
+                let part = sending.prefix(Self.changesAtOnce).prefix {
+                    defer { size += changes[$0].size }
+                    return size == 0 || size + changes[$0].size <= Self.bytesAtOnce
+                }
+                sending.removeFirst(part.count)
                 for (index, outcome) in try await submit(part.map { ($0, changes[$0]) }, epoch: epoch) { outcomes[index] = outcome }
             }
             var settled: [(entity: DeviceSyncDeparture, outcomes: [DeviceSyncOutcome?])] = [], first = 0
@@ -155,6 +177,7 @@ public struct DeviceSyncRound: Sendable {
                 first += entity.changes.count
             }
             if !settled.isEmpty { try await store.settleDeviceSync(id, settled) }
+            defer { progress(report) }
             for outcome in outcomes {
                 switch outcome {
                 case .stored: report.sent += 1
@@ -180,8 +203,8 @@ public struct DeviceSyncRound: Sendable {
         }
         guard !again.isEmpty else { return result }
         let sent = try await inParallel(files.sorted()) { hash -> String? in
-            guard let data = try await store.reading({ try $0.deviceSyncFile(hash) }) else { return nil }
-            do { try await service.sendFile(hash, data) } catch DeviceSyncProblem.tooLarge { return nil }
+            guard let content = try await store.reading({ try $0.deviceSyncFile(hash) }) else { return nil }
+            do { try await service.sendFile(hash, content) } catch DeviceSyncProblem.tooLarge { return nil }
             return hash
         }
         let arrived = Set(sent.compactMap { $0 })

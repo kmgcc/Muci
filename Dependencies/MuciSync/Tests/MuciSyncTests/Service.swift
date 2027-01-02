@@ -38,7 +38,14 @@ actor MemoryService: DeviceSyncService {
         return data
     }
 
-    func sendFile(_ hash: String, _ data: Data) { files[hash] = data }
+    func file(_ hash: String, to place: URL) throws { try file(hash).write(to: place) }
+
+    func sendFile(_ hash: String, _ content: DeviceSyncContent) throws {
+        switch content {
+        case .data(let data): files[hash] = data
+        case .file(let url): files[hash] = try Data(contentsOf: url)
+        }
+    }
 
     /// As from a backup made before `position`.
     func restore(to position: Int64) {

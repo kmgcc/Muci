@@ -444,7 +444,7 @@ extension LibraryStore {
     }
 
     /// Lyrics for a track that has none and whose lyrics the user did not remove.
-    /// `replacingEarlier`: also in place of what the same provider gave before.
+    /// `replacingEarlier`: also in place of any that were found automatically, by the same provider or another.
     @discardableResult
     public func fillLyrics(_ id: String, format: LyricsFormat, text: String, source: ValueSource, scanKey: String? = nil,
                            replacingEarlier: Bool = false) async throws -> EnrichmentOutcome {
@@ -454,12 +454,15 @@ extension LibraryStore {
                 outcome.value = .stale
                 return
             }
-            let links = try Row.fetchAll(db, sql: "SELECT role, selected_by, provider, resource_hash FROM resource_link WHERE owner_type = 'track' AND owner_id = ? AND role LIKE 'lyrics.%'",
+            let links = try Row.fetchAll(db, sql: "SELECT role, origin, selected_by, provider, resource_hash FROM resource_link WHERE owner_type = 'track' AND owner_id = ? AND role LIKE 'lyrics.%'",
                                          arguments: [id])
             if !links.isEmpty {
                 let hash = HashFileArea.sha256(Data(text.utf8))
-                guard replacingEarlier, links.count == 1, let link = links.first, link["role"] == format.role, link["selected_by"] == "auto",
-                      link["provider"] == source.provider, link["resource_hash"] != hash else { return }
+                guard replacingEarlier, links.allSatisfy({ $0["selected_by"] == "auto" && $0["origin"] == "network" }),
+                      links.count > 1 || links[0]["provider"] != source.provider || links[0]["resource_hash"] != hash else { return }
+                for role in links.map({ $0["role"] as String }) where role != format.role {
+                    try db.execute(sql: "DELETE FROM resource_link WHERE owner_type = 'track' AND owner_id = ? AND role = ?", arguments: [id, role])
+                }
             }
             try self.putLyrics(db, id, format: format, text: text, source: source, context: &context)
             outcome.value = .written

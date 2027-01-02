@@ -6,10 +6,12 @@
 //
 
 import Foundation
+import MuciAudio
 import MuciBackgroundWork
 import MuciFoundation
 import MuciLibraryStore
 import MuciModels
+import PluginKit
 
 public nonisolated enum StoreLibrarySessionError: LocalizedError, Equatable {
     case identityMismatch
@@ -123,7 +125,27 @@ public final class StoreLibrarySession {
         self.servers = servers
         playback.currentTrack.onLyricsRead = { [weak servers] in servers?.findLyrics(for: $0) }
         playback.onSongsAdded = { [weak servers] in servers?.songsAdded() }
-        playback.onRemoteSongArrived = { [weak servers] in servers?.songArrived($0, at: $1) }
+        playback.onRemoteSongArrived = { [weak self, weak servers] in
+            servers?.songArrived($0, at: $1)
+            self?.work?.alignment.songArrived($0, at: $1)
+        }
+        playback.remoteLoudness.stored = { [weak self] song in
+            try? await self?.read { store in
+                guard let target = try store.analysisTarget(server: song.source.rawValue, item: song.item),
+                      case .current(let record) = try store.analysis(trackID: target.trackID, kind: RemoteLoudness.kind, currentVersion: RemoteLoudness.version)
+                else { return nil }
+                return try JSONDecoder().decode(LoudnessMeasurement.self, from: record.values)
+            }
+        }
+        playback.remoteLoudness.store = { [weak self] song, measurement in
+            Task {
+                try? await self?.read { store in
+                    guard let target = try store.analysisTarget(server: song.source.rawValue, item: song.item) else { return }
+                    _ = try store.recordAnalysis(target.target, kind: RemoteLoudness.kind, algorithmVersion: RemoteLoudness.version,
+                                                 values: JSONEncoder().encode(measurement))
+                }
+            }
+        }
         let service = playback.playbackService
         let downloads = StoreDownloadService(session: self, sources: service.remoteSources, owner: owner, scheduler: scheduler,
                                              isPlaybackLoading: { [weak service] in service?.isLoadingRemoteAudio == true })

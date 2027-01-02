@@ -53,7 +53,7 @@ import Testing
         }
         #expect(try await fill("lines", from: "NAS") == .written)
         #expect(try await fill("lines", from: "NAS") == .unneeded)
-        #expect(try await fill("other", from: "ldc") == .unneeded)
+        #expect(try await fill("other", from: "ldc") == .written)
         #expect(try await fill("words", from: "NAS") == .written)
         #expect(try f.store.nowPlayingTrack(id).value?.lyrics.map(\.text) == ["words"])
         try await f.store.setLyrics(id, format: .ttml, text: "mine", source: .user(at: 6))

@@ -165,7 +165,47 @@ public struct MuciSyncService: DeviceSyncService {
     // MARK: Files
 
     public func file(_ hash: String) async throws -> Data { try await request("GET", "v1/files/" + hash) }
-    public func sendFile(_ hash: String, _ data: Data) async throws { _ = try await request("PUT", "v1/files/" + hash, body: data, type: "application/octet-stream") }
+
+    public func file(_ hash: String, to place: URL) async throws {
+        let found: URL, response: URLResponse
+        do { (found, response) = try await session.download(for: request("GET", "v1/files/" + hash, [], type: nil)) } catch { throw Self.problem(error) }
+        defer { try? FileManager.default.removeItem(at: found) }
+        try Self.check(response) { (try? Data(contentsOf: found)) ?? Data() }
+        try FileManager.default.moveItem(at: found, to: place)
+    }
+
+    public func sendFile(_ hash: String, _ content: DeviceSyncContent) async throws {
+        switch content {
+        case .data(let data): _ = try await request("PUT", "v1/files/" + hash, body: data, type: "application/octet-stream")
+        case .file(let url):
+            let data: Data, response: URLResponse
+            do {
+                (data, response) = try await session.upload(for: request("PUT", "v1/files/" + hash, [], type: "application/octet-stream"), fromFile: url)
+            } catch { throw Self.problem(error) }
+            try Self.check(response) { data }
+        }
+    }
+
+    // MARK: Devices
+
+    public struct Device: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        /// In milliseconds since 1970.
+        public var seenAt: Int64?
+        public var isThis: Bool
+    }
+
+    /// All devices of the account.
+    public func devices() async throws -> [Device] {
+        struct Answer: Decodable {
+            struct Entry: Decodable { var id, name: String; var last_seen_at: Int64? }
+            var devices: [Entry]
+            var this: String
+        }
+        let answer = try decode(Answer.self, from: try await request("GET", "v1/devices"))
+        return answer.devices.map { Device(id: $0.id, name: $0.name, seenAt: $0.last_seen_at, isThis: $0.id == answer.this) }
+    }
 
     // MARK: Requests
 
@@ -173,25 +213,39 @@ public struct MuciSyncService: DeviceSyncService {
         do { return try JSONDecoder().decode(type, from: data) } catch { throw DeviceSyncProblem.otherService }
     }
 
-    private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, type: String = "application/json") async throws -> Data {
+    private func request(_ method: String, _ path: String, _ query: [URLQueryItem], type: String?) -> URLRequest {
         var request = URLRequest(url: query.isEmpty ? address.appending(path: path) : address.appending(path: path).appending(queryItems: query))
         request.httpMethod = method
         if !token.isEmpty { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        if body != nil { request.setValue(type, forHTTPHeaderField: "Content-Type") }
+        if let type { request.setValue(type, forHTTPHeaderField: "Content-Type") }
+        return request
+    }
+
+    private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, type: String = "application/json") async throws -> Data {
+        let request = request(method, path, query, type: body == nil ? nil : type)
         let data: Data, response: URLResponse
         do {
             (data, response) = if let body { try await session.upload(for: request, from: body) } else { try await session.data(for: request) }
-        } catch let error as URLError {
-            switch error.code {
-            case .cancelled: throw CancellationError()
-            case .appTransportSecurityRequiresSecureConnection: throw DeviceSyncProblem.needsSecureAddress
-            default: throw DeviceSyncProblem.unreachable
-            }
+        } catch { throw Self.problem(error) }
+        try Self.check(response) { data }
+        return data
+    }
+
+    private static func problem(_ error: any Error) -> any Error {
+        switch (error as? URLError)?.code {
+        case nil: error
+        case .cancelled: CancellationError()
+        case .appTransportSecurityRequiresSecureConnection: DeviceSyncProblem.needsSecureAddress
+        case .notConnectedToInternet: DeviceSyncProblem.offline
+        default: DeviceSyncProblem.unreachable
         }
+    }
+
+    private static func check(_ response: URLResponse, _ body: () -> Data) throws {
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw DeviceSyncProblem.otherService }
-        if (200..<300).contains(status) { return data }
+        if (200..<300).contains(status) { return }
         struct Trouble: Decodable { var error: String }
-        throw switch (try? JSONDecoder().decode(Trouble.self, from: data))?.error {
+        throw switch (try? JSONDecoder().decode(Trouble.self, from: body()))?.error {
         case "wrong_sign_in": DeviceSyncProblem.wrongSignIn
         case "signed_out": DeviceSyncProblem.signedOut
         case "too_many_attempts": DeviceSyncProblem.tooManyAttempts

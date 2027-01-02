@@ -343,7 +343,7 @@ extension LibraryStore {
     static let motionVariants = ["square", "tall"]
 
     /// Returns whether the link changed.
-    private func putMotion(_ db: Database, _ owner: ResourceOwner, _ link: MotionLinkWrite, source: ValueSource, context: CommandContext) throws -> Bool {
+    func putMotion(_ db: Database, _ owner: ResourceOwner, _ link: MotionLinkWrite, source: ValueSource, context: CommandContext) throws -> Bool {
         let (variant, hash) = (link.variant, link.hash)
         var source = source
         if let url = link.sourceURL { source.sourceURL = url }

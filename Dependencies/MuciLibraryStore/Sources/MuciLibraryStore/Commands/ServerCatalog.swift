@@ -169,6 +169,7 @@ extension LibraryStore {
             try db.execute(sql: "UPDATE server SET indexed_at = ? WHERE id = ?", arguments: [context.now, server])
             guard db.changesCount > 0 else { throw CommandError.notFound(server) }
             context.batch.sources.insert(server)
+            try self.returnPlays(db, server: server, context: &context)
             guard !listed.isEmpty else { return }
             let goneBefore = removesGone ? try Self.goneSongs(db, server: server) : []
             var gone = try Row.fetchAll(db, sql: "SELECT media_asset_id, remote_item_id FROM media_location WHERE server_id = ? AND availability = 'available'",
@@ -184,6 +185,19 @@ extension LibraryStore {
     }
 
     private static let goneAtOnce = 20
+
+    /// Plays of a song that was not here belong to it once it is: another
+    /// device told of them first, or the song had left.
+    private func returnPlays(_ db: Database, server: String, context: inout CommandContext) throws {
+        let songs = Set(try String.fetchAll(db, sql: """
+            UPDATE playback_event SET track_id = t.id FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
+            WHERE playback_event.track_id IS NULL AND playback_event.server_id = ?1 AND ml.server_id = ?1 AND ml.remote_item_id = playback_event.remote_item_id
+            RETURNING track_id
+            """, arguments: [server]))
+        guard !songs.isEmpty else { return }
+        context.batch.history = true
+        context.batch.stats.formUnion(try ListeningScore.refresh(db, Array(songs)))
+    }
 
     // MARK: Songs under a new ID
 

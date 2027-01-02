@@ -6,12 +6,10 @@ import Testing
 /// Each table of a library is either shared with other devices or has a
 /// reason not to be. A new one has to be put in its place here.
 @Suite struct DeviceSyncTableTests {
-    private let shared: Set<String> = ["metadata_value", "resource_link", "resource", "resource_data"]
-    /// Planned for the next steps of Muci Sync.
-    private let later: Set<String> = [
-        "motion_artwork", "motion_link", "motion_alignment", "audio_analysis", "track_stats", "playback_event", "collection_order",
-        "collection_custom_position", "album_track_number", "recording_version", "recording_separation", "server_removed_item",
-        "track_external_id", "entity_external_id",
+    private let shared: Set<String> = [
+        "metadata_value", "resource_link", "resource", "resource_data", "motion_artwork", "motion_link", "motion_alignment", "audio_analysis",
+        "track_stats", "track_stats_elsewhere", "playback_event", "collection_order", "collection_custom_position", "album_track_number",
+        "recording_version", "recording_separation", "server_removed_item", "track_external_id", "entity_external_id",
     ]
     /// Follows from what is shared, or from the server itself.
     private let derived: Set<String> = [
@@ -28,7 +26,7 @@ import Testing
     @Test func everyTableHasItsPlace() throws {
         let store = try LibraryStore.create(at: unusedLibraryURL(), name: "L")
         let tables = Set(try store.pool.read { try String.fetchAll($0, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'") })
-        let groups = [shared, later, derived, onlyHere]
+        let groups = [shared, derived, onlyHere]
         #expect(groups.reduce(into: Set()) { $0.formUnion($1) } == tables)
         #expect(groups.map(\.count).reduce(0, +) == tables.count)
     }

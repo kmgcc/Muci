@@ -354,7 +354,7 @@ extension LibraryStore {
 
     /// Joins the songs and whatever each was linked to before. Evidence found
     /// on its own never overrules the user's separation.
-    private func link(_ db: Database, _ ids: [String], evidence: RecordingEvidence, context: inout CommandContext) throws -> Bool {
+    func link(_ db: Database, _ ids: [String], evidence: RecordingEvidence, context: inout CommandContext) throws -> Bool {
         let others = try Self.otherVersions(db, of: ids).values.joined()
         let list = EffectiveMetadata.jsonArray(Array(Set(ids).union(others)))
         let members = try Row.fetchAll(db, sql: """
@@ -394,7 +394,7 @@ extension LibraryStore {
         return true
     }
 
-    private static func recordingsChanged(_ db: Database, _ ids: [String], context: inout CommandContext) throws {
+    static func recordingsChanged(_ db: Database, _ ids: [String], context: inout CommandContext) throws {
         try db.execute(sql: "UPDATE track SET updated_seq = ? WHERE id IN (SELECT value FROM json_each(?))",
                        arguments: [context.seq, EffectiveMetadata.jsonArray(ids)])
         for id in ids {

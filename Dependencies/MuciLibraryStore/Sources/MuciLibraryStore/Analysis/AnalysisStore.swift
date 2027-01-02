@@ -133,9 +133,12 @@ extension LibraryStore {
 
     private static let targetSQL = """
         SELECT t.id, t.media_asset_id, t.segment_start, t.segment_length, t.segment_timescale,
-               ml.size, ml.mtime_ns, ml.content_digest, ml.kind AS location_kind
+               \(inputSize), ml.mtime_ns, ml.content_digest, ml.kind AS location_kind
         FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
         """
+
+    /// Of a server's song, which takes up nothing here, the size the server lists.
+    private static let inputSize = "CASE ml.kind WHEN 'remote' THEN (SELECT byte_size FROM media_asset WHERE id = ml.media_asset_id) ELSE ml.size END AS size"
 
     private static func target(_ row: Row) -> AnalysisTarget {
         AnalysisTarget(assetID: row["media_asset_id"],
@@ -147,6 +150,16 @@ extension LibraryStore {
     /// The track's audio as it is now (primary location's identity).
     public func analysisTarget(trackID: String) throws -> AnalysisTarget? {
         try pool.read { db in try Row.fetchOne(db, sql: Self.targetSQL + " WHERE t.id = ?", arguments: [trackID]).map(Self.target) }
+    }
+
+    /// A server's song as the library has it. `nil`: not here, or the server
+    /// does not say how large its file is, so that no result could be told
+    /// from one of an earlier file.
+    public func analysisTarget(server: String, item: String) throws -> AnalysisWork? {
+        try pool.read { db in
+            try Row.fetchOne(db, sql: Self.targetSQL + " WHERE ml.server_id = ? AND ml.remote_item_id = ?", arguments: [server, item])
+                .map { AnalysisWork(trackID: $0["id"], target: Self.target($0)) }
+        }.flatMap { $0.target.input.size > 0 ? $0 : nil }
     }
 
     // MARK: Audio analysis
@@ -190,7 +203,7 @@ extension LibraryStore {
     }
 
     static func inputStillCurrent(_ db: Database, _ target: AnalysisTarget) throws -> Bool {
-        guard let row = try Row.fetchOne(db, sql: "SELECT size, mtime_ns, content_digest FROM media_location WHERE media_asset_id = ? AND is_primary = 1",
+        guard let row = try Row.fetchOne(db, sql: "SELECT \(inputSize), mtime_ns, content_digest FROM media_location ml WHERE media_asset_id = ? AND is_primary = 1",
                                          arguments: [target.assetID]) else { return false }
         return InputIdentity(size: row["size"], mtimeNs: row["mtime_ns"], digest: row["content_digest"]).matches(target.input)
     }
@@ -282,7 +295,7 @@ extension LibraryStore {
         try pool.read { db in
             var result: [String: Analyzed<AnalysisRecord>] = [:]
             for row in try Row.fetchAll(db, sql: """
-                SELECT t.id, t.media_asset_id, t.segment_start, t.segment_length, t.segment_timescale, ml.size, ml.mtime_ns, ml.content_digest,
+                SELECT t.id, t.media_asset_id, t.segment_start, t.segment_length, t.segment_timescale, \(Self.inputSize), ml.mtime_ns, ml.content_digest,
                        a.algorithm_version, a."values", a.analyzed_at, a.input_size, a.input_mtime_ns, a.input_digest
                 FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
                 JOIN audio_analysis a ON a.media_asset_id = t.media_asset_id AND a.kind = ? AND a.segment_key = \(Self.segmentSQL)
@@ -332,7 +345,8 @@ extension LibraryStore {
     /// Audio and the music video its track shows (its own, else its
     /// album's) with no alignment or a stale one. A short loop has nothing
     /// to align with: only a video about as long as the song counts.
-    public func alignmentBacklog(currentVersion: Int, limit: Int, now: Int64 = LibraryStore.nowMs()) throws -> Backlog<AlignmentWork> {
+    /// `track`: only this one, which a server may have, as its audio is at hand.
+    public func alignmentBacklog(currentVersion: Int, limit: Int, track: String? = nil, now: Int64 = LibraryStore.nowMs()) throws -> Backlog<AlignmentWork> {
         try pool.read { db in
             let length = "coalesce(m.duration_ms, shown.loop_ms, 0)"
             let rows = try Row.fetchAll(db, sql: """
@@ -344,7 +358,7 @@ extension LibraryStore {
                   WHERE l.motion_hash IS NOT NULL
                     AND NOT EXISTS (SELECT 1 FROM motion_link own WHERE own.owner_type = 'track' AND own.owner_id = t.id)
                 )
-                SELECT t.id, t.media_asset_id, t.segment_start, t.segment_length, t.segment_timescale, ml.size, ml.mtime_ns, ml.content_digest,
+                SELECT t.id, t.media_asset_id, t.segment_start, t.segment_length, t.segment_timescale, \(Self.inputSize), ml.mtime_ns, ml.content_digest,
                        shown.motion_hash, m.ext, a.algorithm_version, a.input_size, a.input_mtime_ns, a.input_digest, a.media_asset_id AS aligned,
                        coalesce(\(Self.heldBack), 0) AS held
                 FROM shown JOIN track t ON t.id = shown.track_id JOIN motion_artwork m ON m.hash = shown.motion_hash
@@ -352,10 +366,10 @@ extension LibraryStore {
                 LEFT JOIN motion_alignment a ON a.media_asset_id = t.media_asset_id AND a.motion_hash = shown.motion_hash AND a.segment_key = \(Self.segmentSQL)
                 LEFT JOIN background_job j ON j.kind = 'motion.align' AND j.target_type = 'media_asset' AND j.state IN ('queued', 'running', 'failed')
                   AND j.target_id = t.media_asset_id || '|' || \(Self.segmentSQL) || '|' || shown.motion_hash
-                WHERE t.availability = 'available' AND ml.kind != 'remote' AND t.duration_ms >= 30000 AND \(length) >= 60000
+                WHERE t.availability = 'available' AND CASE WHEN :track IS NULL THEN ml.kind != 'remote' ELSE t.id = :track END AND t.duration_ms >= 30000 AND \(length) >= 60000
                   AND abs(\(length) - t.duration_ms) <= max(20000, t.duration_ms / 5)
                 ORDER BY t.id, shown.motion_hash
-                """, arguments: ["now": now])
+                """, arguments: ["now": now, "track": track])
             var seen = Set<String>()
             var backlog = Backlog<AlignmentWork>()
             for row in rows {

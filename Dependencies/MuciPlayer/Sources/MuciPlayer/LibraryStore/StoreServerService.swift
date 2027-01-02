@@ -556,12 +556,12 @@ public final class StoreServerService {
 
     // MARK: Lyrics
 
-    /// Asks once for a song that is about to be heard. Lyrics that came from a
-    /// server are asked for again, as it may have better ones by now.
+    /// Asks once for a song that is about to be heard, also when it has lyrics
+    /// that were found automatically: its server may have its own by now.
     func findLyrics(for song: NowPlayingTrack) {
         let track = song.id, isMissing = song.lyrics.isEmpty
         guard !isStopped, findingLyrics[track] == nil, !askedLyrics.contains(track),
-              song.lyrics.allSatisfy({ !$0.provenance.userSelected && states[$0.provenance.provider] != nil }) else { return }
+              song.lyrics.allSatisfy({ !$0.provenance.userSelected && $0.provenance.origin == "network" }) else { return }
         findingLyrics[track] = Task { [weak self] in
             let isFound = try? await self?.fillLyrics(track)
             self?.findingLyrics[track] = nil
@@ -569,6 +569,14 @@ public final class StoreServerService {
             guard isMissing, isFound == false, !Task.isCancelled, let self, !self.isStopped, self.askedLyrics.contains(track),
                   (try? await self.session?.read({ try $0.serverItems(of: track).isEmpty })) == false else { return }
             self.onLyricsNotFound?(track)
+        }
+    }
+
+    /// A few songs a day with lyrics found online.
+    func lookAgainForLyrics(on server: String) async {
+        for track in (try? await session?.read({ try $0.songsWithFoundLyrics(server: server, limit: 20) })) ?? [] {
+            guard !Task.isCancelled, states[server]?.problem == nil else { return }
+            _ = try? await fillLyrics(track)
         }
     }
 
@@ -589,6 +597,8 @@ public final class StoreServerService {
                                             replacingEarlier: true)
                 }
                 if outcome == .written { return true }
+                // As they are here already. Another server's would only take turns with them.
+                break
             } catch let error as SourceError {
                 if [.unreachable, .signIn].contains(ServerProblem(error)) { return false }
             }

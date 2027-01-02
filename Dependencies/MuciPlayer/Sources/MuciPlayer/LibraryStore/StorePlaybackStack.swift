@@ -40,7 +40,7 @@ public final class StorePlaybackStack {
     public let lyricsViewModel: LyricsViewModel
     public let currentTrack: CurrentTrackModel
     let loudness = StoreLoudnessPlanner()
-    private let remoteLoudness = RemoteLoudness()
+    let remoteLoudness = RemoteLoudness()
     private let smartController: SmartPlaybackController
     private let recommendations = StoreRecommendations()
     private var queueFollower: StoreQueueFollower?
