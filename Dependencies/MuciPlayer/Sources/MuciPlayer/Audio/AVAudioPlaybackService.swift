@@ -534,7 +534,6 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             let previous = self.processingGlobals.loudness
             self.processingGlobals = configuration
             self.rendererPipeline.setFadeConfiguration(configuration.fade)
-            self.rendererPipeline.setLoudnessNormalizationActive(configuration.loudness.enabled)
             self.publishProcessingRuntime()
             if previous.enabled != configuration.loudness.enabled {
                 self.onLoudnessEnabledChanged?(configuration.loudness.enabled)
@@ -642,11 +641,8 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         }
     }
 
-    /// Refresh the active Core Audio output route at the same cadence as the
-    /// playback presentation timer. The renderer itself is bound to the
-    /// reported device UID so its synchronizer follows the device clock. The
-    /// latency fields are retained for diagnostics only; they never become a
-    /// presentation offset.
+    /// Read the selected route's latency for PCM buffering. Its device clock
+    /// already accounts for presentation timing, including lyrics and meters.
     private func refreshOutputLatency(force: Bool = false) {
         let now = ProcessInfo.processInfo.systemUptime
         guard force || now - lastOutputLatencyRefreshUptime >= Self.outputLatencyRefreshInterval else {
@@ -654,9 +650,10 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         }
         lastOutputLatencyRefreshUptime = now
 
-        let snapshot = AudioOutputLatencyMonitor.currentSnapshot()
+        let preferredUID = AppSettings.shared.audioOutputDeviceUID
+        let snapshot = AudioOutputLatencyMonitor.currentSnapshot(forDeviceUID: preferredUID)
         let snapshotChanged = snapshot != outputLatencySnapshot
-        let selectedOutputUID = AppSettings.shared.audioOutputDeviceUID ?? snapshot.deviceUID
+        let selectedOutputUID = preferredUID ?? snapshot.deviceUID
         let outputDeviceChanged = selectedOutputUID != routedOutputDeviceUID
         outputLatencySnapshot = snapshot
         routedOutputDeviceUID = selectedOutputUID
@@ -666,12 +663,12 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
                 category: .audio
             )
         }
+        if outputDeviceChanged || snapshotChanged || force {
+            rendererPipeline.setAudioOutputDevice(uniqueID: selectedOutputUID, latencySeconds: snapshot.seconds)
+        }
         if outputDeviceChanged {
-            rendererPipeline.setAudioOutputDeviceUniqueID(selectedOutputUID)
             pauseTransitionPending = false
             publishProcessingRuntime()
-        } else if force {
-            rendererPipeline.setAudioOutputDeviceUniqueID(selectedOutputUID)
         }
     }
 

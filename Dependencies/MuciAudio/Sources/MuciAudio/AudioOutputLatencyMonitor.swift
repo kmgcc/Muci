@@ -2,9 +2,8 @@
 //  AudioOutputLatencyMonitor.swift
 //  myPlayer2
 //
-//  Diagnostic information for the current Core Audio default output. The
-//  renderer's presentation timeline is driven by the output-device clock; the
-//  reported latency fields are intentionally not converted into a UI offset.
+//  The selected Core Audio output's latency informs how early to supply PCM.
+//  The device clock still drives the presentation timeline.
 //
 
 import CoreAudio
@@ -23,7 +22,7 @@ public nonisolated struct AudioOutputLatencySnapshot: Equatable, Sendable {
     public let sampleRate: Double
     public let deviceLatencyFrames: UInt32
     public let streamLatencyFrames: UInt32
-    /// HAL-reported presentation latency, retained for diagnostics only.
+    /// Bounded HAL latency for producer timing and diagnostics.
     public let seconds: Double
 
     public var isBluetooth: Bool {
@@ -70,26 +69,17 @@ extension Notification.Name {
 public enum AudioOutputLatencyMonitor {
 
     public static func currentSnapshot(forDeviceUID preferredUID: String? = nil) -> AudioOutputLatencySnapshot {
-        let selectedDeviceID: AudioDeviceID?
-        if let preferredUID {
-            // A persisted App route can refer to a device that is temporarily
-            // disconnected. Report that route as unavailable instead of
-            // presenting the system default as if it were the active route.
-            selectedDeviceID = availableOutputDevices()
-                .first(where: { $0.uniqueID == preferredUID })?.deviceID
-            guard selectedDeviceID != nil else { return .zero }
-        } else {
-            selectedDeviceID = defaultOutputDeviceID()
-        }
-        guard let deviceID = selectedDeviceID,
+        guard let deviceID = outputDeviceID(forUID: preferredUID),
               let sampleRate: Double = read(
                   deviceID,
                   selector: kAudioDevicePropertyNominalSampleRate
               ),
-              sampleRate > 0 else {
+              sampleRate.isFinite, sampleRate > 0 else {
             return .zero
         }
 
+        let streams = outputStreamIDs(for: deviceID)
+        if preferredUID != nil, streams.isEmpty { return .zero }
         let transport: UInt32 = read(
             deviceID,
             selector: kAudioDevicePropertyTransportType
@@ -98,6 +88,7 @@ public enum AudioOutputLatencyMonitor {
             deviceID,
             selector: kAudioDevicePropertyDeviceUID
         )
+        if let preferredUID, deviceUID != preferredUID { return .zero }
         let deviceLatency: UInt32 = read(
             deviceID,
             selector: kAudioDevicePropertyLatency,
@@ -105,7 +96,7 @@ public enum AudioOutputLatencyMonitor {
         ) ?? 0
 
         var streamLatency: UInt32 = 0
-        for streamID in outputStreamIDs(for: deviceID) {
+        for streamID in streams {
             let latency: UInt32 = read(
                 streamID,
                 selector: kAudioStreamPropertyLatency
@@ -114,9 +105,7 @@ public enum AudioOutputLatencyMonitor {
         }
 
         // Core Audio's device and stream latency properties are not guaranteed
-        // to be additive. Keep the larger component as a bounded diagnostic
-        // value while a route is being reconfigured; this value is never fed
-        // into the playback, lyrics, or visualization clocks.
+        // to be additive. Bound the larger component during reconfiguration.
         let observedFrames = max(deviceLatency, streamLatency)
         let seconds = min(0.25, max(0, Double(observedFrames) / sampleRate))
 
@@ -157,7 +146,7 @@ public enum AudioOutputLatencyMonitor {
             )
         }
         guard status == noErr else { return [] }
-        let defaultID = defaultOutputDeviceID()
+        let defaultID = outputDeviceID()
         return deviceIDs.compactMap { deviceID in
             guard !outputStreamIDs(for: deviceID).isEmpty,
                   let uniqueID = stringValue(deviceID, selector: kAudioDevicePropertyDeviceUID),
@@ -189,22 +178,30 @@ public enum AudioOutputLatencyMonitor {
         return "audio-device-\(digest)"
     }
 
-    private static func defaultOutputDeviceID() -> AudioDeviceID? {
-        var deviceID = AudioDeviceID(0)
+    /// Resolve a pinned route directly on each refresh. A disconnected device
+    /// must not inherit the system default's latency or device profile.
+    private static func outputDeviceID(forUID uid: String? = nil) -> AudioDeviceID? {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var deviceID = AudioDeviceID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mSelector: uid == nil
+                ? kAudioHardwarePropertyDefaultOutputDevice
+                : kAudioHardwarePropertyTranslateUIDToDevice,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        let status = AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size,
-            &deviceID
-        )
+        let status: OSStatus
+        if let uid {
+            var qualifier = uid as CFString
+            status = withUnsafePointer(to: &qualifier) { pointer in
+                AudioObjectGetPropertyData(
+                    system, &address, UInt32(MemoryLayout<CFString>.size), pointer, &size, &deviceID
+                )
+            }
+        } else {
+            status = AudioObjectGetPropertyData(system, &address, 0, nil, &size, &deviceID)
+        }
         guard status == noErr, deviceID != kAudioObjectUnknown else { return nil }
         return deviceID
     }
