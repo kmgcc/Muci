@@ -35,7 +35,7 @@ struct StoreServerRows: View {
                     item: item, state: service.states[item.id] ?? .init(),
                     onRefresh: { service.refresh(item.id, readsSongs: true) },
                     onEdit: { editing = item.server },
-                    onSync: offersSync(item) ? { syncing = item.server } : nil,
+                    sync: offersSync(item) ? MuciSyncRow(state: deviceSync?.states[item.id]) { syncing = item.server } : nil,
                     onRemove: { pendingRemoval = item.server }
                 )
             }
@@ -79,12 +79,26 @@ private struct StoreServerRow: View {
     let state: StoreServerService.State
     let onRefresh: () -> Void
     let onEdit: () -> Void
-    let onSync: (() -> Void)?
+    let sync: MuciSyncRow?
     let onRemove: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
 
     var body: some View {
+        VStack(spacing: 9) {
+            server
+            if let sync {
+                Divider()
+                    .padding(.leading, 42)
+                sync
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var server: some View {
         HStack(spacing: 12) {
             Image(systemName: "server.rack")
                 .font(.system(size: 14, weight: .semibold))
@@ -118,7 +132,6 @@ private struct StoreServerRow: View {
                     .disabled(state.isBusy || state.problem == .pluginOff)
                 Button("编辑…", action: onEdit)
                     .disabled(state.problem == .pluginOff)
-                if let onSync { Button("Muci Sync…", action: onSync) }
                 Divider()
                 Button("移除服务器…", role: .destructive, action: onRemove)
             } label: {
@@ -133,9 +146,6 @@ private struct StoreServerRow: View {
             .help("服务器操作")
             .accessibilityLabel("服务器操作")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private var detail: String { state.detail(of: item) }

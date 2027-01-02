@@ -215,7 +215,8 @@ nonisolated enum SettingsSearchIndex {
         add(.library, nil, nil, "library.libraries", [("资料库", "新建 打开 切换 删除")])
         add(.library, nil, nil, "library.overview", [("资料库概览", "歌曲 专辑 格式")])
         if MusicServers.areOffered {
-            add(.library, nil, nil, "library.sources", [("音乐来源", "文件夹 添加 扫描 同步 本地 云端 服务器 NAS Navidrome OpenSubsonic Subsonic 账号 地址")])
+            add(.library, nil, nil, "library.sources", [("音乐来源", "文件夹 添加 扫描 同步 本地 云端 服务器 NAS Navidrome OpenSubsonic Subsonic 账号 地址"),
+                                                   ("Muci Sync", "同步 多台 Mac 歌词 封面 歌曲信息 服务器 Navidrome")])
             add(.plugins, nil, nil, "plugins.installed", [("已安装的插件", "音乐源 启用 停用 OpenSubsonic Navidrome")])
             add(.library, nil, nil, "library.serverSongs", [
                 ("网络歌曲", "缓存 下载 离线 喜欢 服务器 同步删除 上限 清除"),

@@ -2,7 +2,8 @@
 //  MuciSyncSheet.swift
 //  kmgccc_player
 //
-//  Muci Sync of one music server: connects it, and shows how it is doing.
+//  Muci Sync of one music server: its row below the server, and the sheet that
+//  connects it.
 //
 
 import MuciFoundation
@@ -13,6 +14,47 @@ import MuciTheme
 import PopupKit
 import SwiftUI
 
+/// Belongs to the server above it and stands as its own row.
+struct MuciSyncRow: View {
+    let state: StoreDeviceSyncService.State?
+    let onOpen: () -> Void
+
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(themeStore.accentColor)
+                .frame(width: 30, height: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Muci Sync")
+                    .font(.callout.weight(.medium))
+                Text(state.map { $0.message ?? $0.detail } ?? "在多台 Mac 之间同步歌词、封面和歌曲信息")
+                    .font(.caption)
+                    .foregroundStyle(state?.message == nil ? Color.secondary : Color.orange)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if state?.isSyncing == true {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("正在同步")
+            }
+            Button(state == nil ? "连接…" : state?.needsConnection == true ? "重新连接…" : "管理…", action: onOpen)
+                .audioDSPCapsuleButtonStyle()
+        }
+    }
+}
+
+private extension StoreDeviceSyncService.State {
+    var detail: String {
+        if isSyncing { return "正在同步" }
+        guard let syncedAt else { return "尚未同步" }
+        return "上次同步：\(syncedAt.formatted(.relative(presentation: .named)))"
+    }
+}
+
 struct MuciSyncSheet: View {
     let server: ServerRecord
     let service: StoreDeviceSyncService
@@ -20,6 +62,7 @@ struct MuciSyncSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var isSearching = false
+    @State private var isNotFound = false
     @State private var message: String?
     @State private var working: Task<Void, Never>?
 
@@ -35,6 +78,12 @@ struct MuciSyncSheet: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if asksForAddress { addressField } else if let state { status(state) }
+                if asksForAddress, isNotFound, message == nil {
+                    Text("没有自动找到 Muci Sync。请填写运行它的设备地址，例如 NAS 的局域网或 Tailscale 地址，默认端口为 4534。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let message = message ?? state?.message {
                     Text(message)
                         .font(.callout)
@@ -85,7 +134,7 @@ struct MuciSyncSheet: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .frame(width: 64, alignment: .leading)
-            TextField("", text: $address, prompt: Text(isSearching ? "正在查找" : "http://192.168.1.10:4534"))
+            TextField("", text: $address, prompt: Text(verbatim: isSearching ? "正在查找" : "填写地址"))
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("地址")
                 .onChange(of: address) { message = nil }
@@ -99,7 +148,7 @@ struct MuciSyncSheet: View {
                     .font(.callout)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(detail(of: state))
+                Text(state.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -114,12 +163,6 @@ struct MuciSyncSheet: View {
         .appPopupContentBackground(cornerRadius: 10)
     }
 
-    private func detail(of state: StoreDeviceSyncService.State) -> String {
-        if state.isSyncing { return "正在同步" }
-        guard let time = state.syncedAt else { return "尚未同步" }
-        return "上次同步：\(time.formatted(.relative(presentation: .named)))"
-    }
-
     /// Most have it on the host of their music server.
     private func search() async {
         if let state { address = state.address.absoluteString }
@@ -127,6 +170,7 @@ struct MuciSyncSheet: View {
         isSearching = true
         let found = await service.find(for: server)
         isSearching = false
+        isNotFound = found == nil
         if address.isEmpty, let found { address = found.absoluteString }
     }
 

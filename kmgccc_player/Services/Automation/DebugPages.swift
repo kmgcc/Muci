@@ -9,7 +9,7 @@
 //
 //  page.settings    category, anchor
 //  page.setup       step: library, music, server, added, close
-//  page.sheet       name: picker, playlist, source, server, plugin, track and sources (trackID);
+//  page.sheet       name: picker, playlist, source, server, sync, plugin, track and sources (trackID);
 //                   closes with name: close
 //  page.source      a server on the sources page, the first or by name; album, artist: one of its lists
 //                   part: downloaded, gone
@@ -95,6 +95,12 @@ enum DebugPages {
             case "server":
                 AnyView(MusicSourceSheet(service: service, draft: try await session.read { try $0.servers() }.first.map { ServerDraft($0) }
                     ?? ServerDraft(pluginID: plugin.id)))
+            case "sync":
+                if let sync = session.deviceSync, let server = try await session.read({ try $0.servers() }).first {
+                    AnyView(MuciSyncSheet(server: server, service: sync))
+                } else {
+                    throw DebugActionError("No server.")
+                }
             case "plugin":
                 AnyView(PluginDetailSettingsView(pluginID: plugin.id).groupBoxStyle(SettingsWindowGroupBoxStyle()).frame(width: 760, height: 520))
             case "track": AnyView(TrackEditSheet(editor: StoreTrackEditor(session: session), trackID: try trackID(params)))
