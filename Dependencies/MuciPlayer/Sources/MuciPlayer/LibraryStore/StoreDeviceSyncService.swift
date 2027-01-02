@@ -134,21 +134,28 @@ public final class StoreDeviceSyncService {
 
     /// Muci Sync on the host of the music server, where most have it.
     public func find(for server: ServerRecord) async -> URL? {
-        for route in server.routes {
-            for scheme in route.scheme == "https" ? ["https", "http"] : ["http"] {
-                guard !Task.isCancelled, let address = Self.address(host: route.host(), scheme: scheme) else { continue }
-                if (try? await MuciSyncService.info(address, timeout: 3)) != nil { return address }
-            }
+        for address in server.routes.flatMap(Self.addresses(beside:)) {
+            guard !Task.isCancelled else { return nil }
+            if (try? await MuciSyncService.info(address, timeout: 3)) != nil { return address }
         }
         return nil
     }
 
-    private static func address(host: String?, scheme: String) -> URL? {
-        var parts = URLComponents()
-        parts.scheme = scheme
-        parts.host = host
-        parts.port = MuciSyncService.port
-        return host == nil ? nil : parts.url
+    /// Where a proxy has it that serves the music server by HTTPS too.
+    private static let path = "/muci-sync"
+
+    /// Where it may be, given an address of the music server: behind the same
+    /// proxy, or at its own port.
+    static func addresses(beside route: URL) -> [URL] {
+        guard let host = route.host() else { return [] }
+        func address(_ scheme: String, _ port: Int?, _ path: String = "") -> URL? {
+            var parts = URLComponents()
+            (parts.scheme, parts.host, parts.port, parts.path) = (scheme, host, port, path)
+            return parts.url
+        }
+        let plain = address("http", MuciSyncService.port)
+        guard route.scheme?.lowercased() == "https" else { return [plain].compactMap(\.self) }
+        return [address("https", route.port, path), address("https", MuciSyncService.port), plain].compactMap(\.self)
     }
 
     /// `nil`: no address can be made of it. A host alone is enough.
@@ -165,7 +172,14 @@ public final class StoreDeviceSyncService {
     /// have; the library is backed up before they meet for the first time.
     public func connect(_ server: ServerRecord, to address: URL) async throws {
         guard let session, !isStopped else { throw StoreLibrarySessionError.closed }
-        guard let info = try await MuciSyncService.info(address) else { throw DeviceSyncProblem.otherService }
+        var address = address
+        var info = try await MuciSyncService.info(address)
+        if info == nil, address.scheme == "https", address.path().isEmpty {
+            // The address of the music server itself.
+            address.append(path: Self.path)
+            info = try await MuciSyncService.info(address)
+        }
+        guard let info else { throw DeviceSyncProblem.otherService }
         let passwords = passwords, tokens = tokens, id = server.id
         let password: String
         do { password = try await offMain { try passwords.read(id) } } catch { throw DeviceSyncProblem.wrongSignIn }
@@ -356,6 +370,10 @@ public final class StoreDeviceSyncService {
         guard let host = sync.url.host(), routes.contains(where: { $0.host() == host }) else { return [sync.url] }
         return [sync.url] + routes.compactMap { route in
             guard let other = route.host(), other != host, var parts = URLComponents(url: sync.url, resolvingAgainstBaseURL: false) else { return nil }
+            if sync.url.path() == Self.path {
+                guard route.scheme == "https" else { return nil }
+                parts.port = route.port
+            }
             parts.host = other
             return parts.url
         }

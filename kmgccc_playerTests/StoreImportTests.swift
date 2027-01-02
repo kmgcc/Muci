@@ -540,6 +540,15 @@ final class StoreImportTests: XCTestCase {
         XCTAssertNotNil(session.work)
     }
 
+    /// Behind the proxy of the music server first, then at its own port.
+    func testMuciSyncIsLookedForBesideTheMusicServer() {
+        func places(_ route: String) -> [String] { StoreDeviceSyncService.addresses(beside: URL(string: route)!).map(\.absoluteString) }
+        XCTAssertEqual(places("https://music.example.com"),
+                       ["https://music.example.com/muci-sync", "https://music.example.com:4534", "http://music.example.com:4534"])
+        XCTAssertEqual(places("https://music.example.com:8443/navidrome").first, "https://music.example.com:8443/muci-sync")
+        XCTAssertEqual(places("http://192.168.1.2:4533"), ["http://192.168.1.2:4534"])
+    }
+
     /// The test host is the App as it is released.
     func testTheReleasedAppOffersNoServers() {
         XCTAssertFalse(MusicServers.areOffered)
