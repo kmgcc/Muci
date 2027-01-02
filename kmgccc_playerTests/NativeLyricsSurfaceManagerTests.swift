@@ -312,6 +312,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         rendering.isPlaying = true
         rendering.lyricsIsPlaying = false
         pipeline.syncProgressOnly(rendering)
+        rendering.currentTime += 0.06 // a slightly newer, not identical, first audible sample
         rendering.lyricsIsPlaying = true
         pipeline.syncProgressOnly(rendering)
 
@@ -841,6 +842,90 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             surface.isPlaying,
             "A surface hidden during a pause must not keep a running clock"
         )
+    }
+
+    @MainActor
+    func testResumeKeepsBackingAndScaleInFlight() throws {
+        try checkResumeMotion(skew: 0.08, waitsForRenderer: false)
+    }
+
+    @MainActor
+    func testRendererReadyCanReanchorBackwardsWithoutSnappingBackingOrScale() throws {
+        try checkResumeMotion(skew: -0.08, waitsForRenderer: true)
+    }
+
+    @MainActor
+    private func checkResumeMotion(skew: Double, waitsForRenderer: Bool) throws {
+        // Drive the actual playback-to-lyrics pipeline, including the frozen
+        // renderer during buffering. Check the rendered row, not a spy's flags.
+        let manager = LyricsSurfaceManager.shared
+        manager.shutdownAll()
+        let track = Track(title: "Resume", duration: 30, hasLyrics: true)
+        let text = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+              <p begin="0s" end="12s">Current</p>
+              <p begin="12s" end="24s">Later<span ttm:role="x-bg" begin="14s" end="18s">(Echo)</span></p>
+            </div></body></tt>
+            """
+        let player = PlayerViewModel(playbackService: StubAudioPlaybackService(), levelMeter: StubAudioLevelMeter())
+        let coordinator = PlaybackCoordinator(
+            localPlayback: player, contentSource: FixedNowPlayingContent(lyrics: text),
+            appleMusicAdapter: AppleMusicPlaybackAdapter(), systemNowPlayingProvider: SystemNowPlayingProvider(),
+            preferenceStatsService: PreferenceStatsService(), artworkCache: LibraryCacheServices.preview.trackArtworkCache
+        )
+        let lyrics = LyricsViewModel(settings: AppSettings.shared)
+        defer {
+            coordinator.close()
+            lyrics.clearLyrics()
+            manager.shutdownAll()
+        }
+        let pipeline = LyricsPlaybackPipeline(lyricsVM: lyrics, playbackCoordinator: coordinator)
+        var sample = localPresentation(track, lyrics: text, currentTime: 4)
+        lyrics.ensureLyricsLoaded(presentation: sample, reason: "resume test")
+        pipeline.syncProgressOnly(sample)
+        manager.activate(role: .main)
+        let surface = NativeLyricsSurfaceManager.shared.surface(for: .main)
+        surface.setRenderingActive(false) // test supplies deterministic display ticks
+        let view = surface.view
+        view.frame = NSRect(x: 0, y: 0, width: 760, height: 720)
+        view.reduceMotionOverride = false
+        var config = view.configuration
+        config.motion.isSpringEnabled = true
+        config.motion.customPositionSpring = .position(duration: 0.6, bounce: 0)
+        config.motion.backgroundTransition = 0.8
+        config.effects.isInactiveRowScaleEnabled = true
+        config.effects.inactiveRowScale = 0.85
+        view.configuration = config
+        XCTAssertNotNil(view.document?.groups.last?.background, "fixture must contain a real backing vocal")
+
+        let start = CACurrentMediaTime()
+        for offset in [-8.0, -6, -4, -2] { view.render(at: start + offset) }
+        let paused = try XCTUnwrap(view.render(at: start - 1).groups.first { $0.index == 1 })
+        XCTAssertEqual(paused.scale, 1, accuracy: 0.001)
+        sample.currentTime += skew
+        sample.isPlaying = true
+        if waitsForRenderer {
+            sample.lyricsIsPlaying = false
+            pipeline.syncProgressOnly(sample)
+            XCTAssertFalse(surface.isPlaying)
+            XCTAssertEqual(surface.currentTime, 4, accuracy: 0.001)
+        }
+
+        sample.lyricsIsPlaying = true
+        pipeline.syncProgressOnly(sample)
+        XCTAssertTrue(surface.isPlaying)
+        XCTAssertEqual(surface.currentTime, sample.lyricsCurrentTime, accuracy: 0.001)
+        let resume = CACurrentMediaTime()
+        let first = try XCTUnwrap(view.render(at: resume).groups.first { $0.index == 1 })
+        let middle = try XCTUnwrap(view.render(at: resume + 0.10).groups.first { $0.index == 1 })
+        let settled = try XCTUnwrap(view.render(at: resume + 2).groups.first { $0.index == 1 })
+        XCTAssertEqual(first.height, paused.height, accuracy: 0.01)
+        XCTAssertEqual(first.scale, paused.scale, accuracy: 0.001)
+        XCTAssertLessThan(middle.height, first.height)
+        XCTAssertGreaterThan(middle.height, settled.height)
+        XCTAssertLessThan(middle.scale, first.scale)
+        XCTAssertGreaterThan(middle.scale, settled.scale)
+        XCTAssertEqual(settled.scale, 0.85, accuracy: 0.001)
     }
 
     @MainActor

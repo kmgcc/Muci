@@ -373,13 +373,25 @@ public final class NativeLyricsSurface: NSObject {
         let effectiveRequestedTime = !playing && !playbackTransition && !seek && !clickSeek
             ? currentTime
             : requestedTime
-        currentTime = view.synchronize(
-            time: effectiveRequestedTime,
-            playing: playing,
-            seek: seek || clickSeek,
-            motion: clickSeek ? .cascade : motion,
-            hostTime: hostTime
+        synchronizeClock(
+            time: effectiveRequestedTime, playing: playing, seek: seek || clickSeek,
+            motion: clickSeek ? .cascade : motion, hostTime: hostTime
         )
+    }
+
+    private func synchronizeClock(
+        time: Double, playing: Bool, seek: Bool = false,
+        motion: LyricsSeekMotion = .immediate, hostTime: Double
+    ) {
+        if playing && !isPlaying && !seek && time != currentTime {
+            // The kit ignores near timestamps on a play-state edge, and small
+            // backward samples while running. Accept the authoritative sample
+            // while still paused, then start at the same host instant. Neither
+            // call requests a visual seek; real discontinuities remain the
+            // kit's decision. Both calls precede the next display tick.
+            view.synchronize(time: time, playing: false, hostTime: hostTime)
+        }
+        currentTime = view.synchronize(time: time, playing: playing, seek: seek, motion: motion, hostTime: hostTime)
         isPlaying = playing
     }
 
@@ -394,7 +406,7 @@ public final class NativeLyricsSurface: NSObject {
         // time guard so a surface cannot keep running on its own when the
         // sample that was supposed to pause it never arrived.
         if let playing, playing != isPlaying {
-            setPlaying(playing)
+            setPlaying(playing, at: force ? nil : time)
         }
         guard force || abs(time - currentTime) >= 0.001 || pendingClickSeek else { return }
         // A forced update is used for an explicit seek/reveal (for example
@@ -404,10 +416,15 @@ public final class NativeLyricsSurface: NSObject {
         synchronize(time: time, playing: playing ?? isPlaying, seek: force, motion: motion)
     }
 
-    public func setPlaying(_ playing: Bool, force: Bool = false, hostTime: Double = CACurrentMediaTime()) {
+    public func setPlaying(
+        _ playing: Bool, at transportTime: Double? = nil,
+        force: Bool = false, hostTime: Double = CACurrentMediaTime()
+    ) {
         guard force || playing != isPlaying else { return }
-        currentTime = view.synchronize(time: currentTime, playing: playing, hostTime: hostTime)
-        isPlaying = playing
+        // A line tap owns the next time update (and its cascade).
+        let time = !pendingClickSeek && playing != isPlaying
+            ? transportTime.flatMap { $0.isFinite ? max(0, $0) : nil } : nil
+        synchronizeClock(time: time ?? currentTime, playing: playing, hostTime: hostTime)
     }
 
     public func followCurrentLyrics() {
@@ -806,13 +823,18 @@ public final class NativeLyricsSurfaceManager {
         snapshot.time = activePlaybackSurface?.currentTime ?? normalized
     }
 
-    func updatePlayingState(_ playing: Bool) {
+    func updatePlayingState(_ playing: Bool, at transportTime: Double? = nil) {
+        if playing != snapshot.playing, let transportTime, transportTime.isFinite {
+            // There may be no active surface to publish its clock back.
+            snapshot.time = max(0, transportTime)
+        }
         snapshot.playing = playing
         // A surface that is hidden while the transport pauses still owns a
         // clock. Keep its play state authoritative even while it is inactive,
         // otherwise it can come back with a clock that kept running.
+        let hostTime = CACurrentMediaTime()
         for (role, surface) in surfaces where role.receivesSharedPlaybackSnapshot {
-            surface.setPlaying(playing)
+            surface.setPlaying(playing, at: activeRoles.contains(role) ? transportTime : nil, hostTime: hostTime)
         }
         if let effectiveTime = activePlaybackSurface?.currentTime {
             snapshot.time = effectiveTime

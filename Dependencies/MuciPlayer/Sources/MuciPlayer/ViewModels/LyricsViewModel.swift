@@ -198,9 +198,9 @@ public final class LyricsViewModel {
     }
 
     /// Set playback state.
-    func setPlaying(_ isPlaying: Bool) {
+    func setPlaying(_ isPlaying: Bool, at transportTime: Double?) {
         rebindSeekCallback()
-        LyricsSurfaceManager.shared.updatePlayingState(isPlaying)
+        LyricsSurfaceManager.shared.updatePlayingState(isPlaying, at: transportTime)
     }
 
     private func rebindSeekCallback() {

@@ -284,10 +284,10 @@ public final class LyricsSurfaceManager {
         currentPlaybackSnapshot.currentTime = NativeLyricsSurfaceManager.shared.currentPlaybackTime
     }
 
-    public func updatePlayingState(_ isPlaying: Bool) {
+    public func updatePlayingState(_ isPlaying: Bool, at transportTime: Double? = nil) {
         currentPlaybackSnapshot.isPlaying = isPlaying
         guard !isPlaybackTimePreviewActive else { return }
-        NativeLyricsSurfaceManager.shared.updatePlayingState(isPlaying)
+        NativeLyricsSurfaceManager.shared.updatePlayingState(isPlaying, at: transportTime)
         currentPlaybackSnapshot.currentTime = NativeLyricsSurfaceManager.shared.currentPlaybackTime
     }
 

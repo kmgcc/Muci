@@ -25,8 +25,6 @@ public final class LyricsPlaybackPipeline {
 
     private var lastContentState: ContentState?
     private var lastHadTrack = false
-    private var lastIsPlaying: Bool?
-    private var lastTransportIsPlaying: Bool?
     private var lastSyncedTime: Double?
     private var lastReplayTime: Double?
     private var lastExternalLyricsDelay: Double = 0
@@ -148,28 +146,15 @@ public final class LyricsPlaybackPipeline {
             return
         }
         let isPlaying = presentation.effectiveLyricsIsPlaying
-        let rendererBecameReady = lastIsPlaying == false && isPlaying
-            && lastTransportIsPlaying == true && presentation.isPlaying
-        let surfaceManager = LyricsSurfaceManager.shared
-        // A seek may already have anchored the surface at the renderer's
-        // starting position. Another forced seek there snaps its row springs.
-        let rendererNeedsReanchor = rendererBecameReady
-            && abs(surfaceManager.currentPlaybackTime - currentTime) >= 0.01
-        // Assert the transport state on every sample instead of only on a
-        // transition. Another caller (a scrub preview, a reactivated surface or
-        // a stale snapshot) can start the native clock without this pipeline
-        // seeing a transition; the paused state then never reaches the surface
-        // and the lyrics keep advancing on their own. The call is idempotent.
-        lyricsVM.setPlaying(isPlaying)
-        // While paused, transport samples may trail a pause fade or arrive
-        // late with a later position. They are not seeks: only the transport's
-        // seek revision, an offset/delay change, a resumed renderer or the
-        // pause-to-play transition may rebase the frozen lyric clock.
-        let resumed = lastIsPlaying == false && isPlaying
-        let resumedNeedsReanchor = resumed
-            && abs(surfaceManager.currentPlaybackTime - currentTime) >= 0.01
+        // Only a real seek or a changed source delay asks the view to jump.
+        // The first audible sample after pause/buffering is a clock anchor,
+        // not a seek: snapping it would finish the backing and scale animations.
+        let forceTime = explicitSeek || delayChanged
+        // Reassert play state even on progress-only ticks. A late paused sample
+        // must not move a frozen surface; each surface consumes the position
+        // only on an actual transport transition.
+        lyricsVM.setPlaying(isPlaying, at: forceTime ? nil : currentTime)
         let timeChanged = lastSyncedTime == nil || abs((lastSyncedTime ?? 0) - currentTime) >= 0.01
-        let forceTime = explicitSeek || delayChanged || rendererNeedsReanchor || resumedNeedsReanchor
         if forceTime || timeChanged {
             lyricsVM.syncTime(currentTime, force: forceTime)
         }
@@ -187,8 +172,6 @@ public final class LyricsPlaybackPipeline {
         }
         lastContentState = contentState
         lastHadTrack = presentation.hasTrack
-        lastIsPlaying = presentation.effectiveLyricsIsPlaying
-        lastTransportIsPlaying = presentation.isPlaying
         let lyricsTime = presentation.lyricsCurrentTime
         lastSyncedTime = lyricsTime
         lastReplayTime = presentation.source.isExternal ? presentation.currentTime : lyricsTime
