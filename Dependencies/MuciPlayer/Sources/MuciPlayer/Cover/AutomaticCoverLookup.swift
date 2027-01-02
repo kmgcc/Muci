@@ -18,14 +18,16 @@ nonisolated enum AutomaticCoverLookup {
         var failed: Bool
     }
 
-    static func select(providers: [Provider], fallbackDelay: Duration = .milliseconds(600)) async throws -> CoverCandidate? {
+    /// `current`: the cover there is; only the same picture may take its place.
+    static func select(providers: [Provider], current: CoverLikeness? = nil, fallbackDelay: Duration = .milliseconds(600)) async throws -> CoverCandidate? {
         try Task.checkCancellation()
         return try await withThrowingTaskGroup(of: Batch.self) { group in
             for provider in providers {
                 group.addTask {
                     do {
                         if provider.source != .appleMusic { try await Task.sleep(for: fallbackDelay) }
-                        let candidates = try await withCoverLookupTimeout(provider.timeout, operation: provider.search)
+                        var candidates = try await withCoverLookupTimeout(provider.timeout, operation: provider.search)
+                        if let current { candidates.removeAll { CoverLikeness($0.imageData)?.isSamePicture(as: current) != true } }
                         return Batch(candidates: candidates, failed: false)
                     } catch is CancellationError { throw CancellationError() }
                     catch {
@@ -53,7 +55,7 @@ nonisolated enum AutomaticCoverLookup {
     }
 
     static func search(title: String?, artist: String, album: String, duration: Double?,
-                       qqMusic: QQMusicCoverService) async throws -> CoverCandidate? {
+                       current: CoverLikeness? = nil, qqMusic: QQMusicCoverService) async throws -> CoverCandidate? {
         // 未知艺人 / 群星 / 未知专辑 are not identities providers can match.
         let seedArtist = LibraryNormalization.searchSeedArtist(artist)
         let seedAlbum = LibraryNormalization.searchSeedAlbum(album)
@@ -85,7 +87,7 @@ nonisolated enum AutomaticCoverLookup {
                                        matchedArtist: seedArtist, matchedAlbum: seedAlbum)]
             })
         }
-        return try await select(providers: providers)
+        return try await select(providers: providers, current: current)
     }
 
     static func appleCandidates(provider: String, title: String?, artist: String, album: String, duration: Double?) async throws -> [CoverCandidate] {

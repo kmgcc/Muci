@@ -61,6 +61,7 @@ struct StoreEnrichmentLookups {
 
     /// `found`: a cover already fetched for this song's album.
     func cover(_ track: EnrichmentTrack, found: Data? = nil) async throws -> Outcome {
+        guard let track = try await settled(track) else { return .failed("音乐服务器暂时无法连接") }
         guard Self.wantsCover(track.artwork, cleared: track.artworkCleared) else { return .unneeded }
         if let found { return try await writeCover(found, to: .track(track.id), scanKey: track.scanKey) }
         switch await fetchCover(track) {
@@ -71,9 +72,28 @@ struct StoreEnrichmentLookups {
         }
     }
 
+    /// The song with its server's cover, if it has one; `nil`: that cannot
+    /// be told now.
+    func settled(_ track: EnrichmentTrack) async throws -> EnrichmentTrack? {
+        guard track.artwork == nil, !track.artworkCleared, let servers = session.servers else { return track }
+        guard try await servers.settleCover(of: track.id) else { return nil }
+        return try await session.read { try $0.enrichmentTrack(track.id) } ?? track
+    }
+
+    /// For a song that has a cover, the same picture in a larger size.
     func fetchCover(_ track: EnrichmentTrack) async -> ImportCoverLookupOutcome {
-        await ImportEnrichmentWorker.fetchCover(title: track.title, artist: track.artist, album: track.album, duration: Self.duration(track),
-                                                qqMusicCoverService: services.qqMusicCoverService)
+        let current = await Self.likeness(track.artwork, in: session)
+        if track.artwork != nil, current == nil { return .noResults }
+        return await ImportEnrichmentWorker.fetchCover(title: track.title, artist: track.artist, album: track.album, duration: Self.duration(track),
+                                                       current: current, qqMusicCoverService: services.qqMusicCoverService)
+    }
+
+    /// `nil` also when the cover cannot be read.
+    static func likeness(_ artwork: CurrentArtwork?, in session: StoreLibrarySession) async -> CoverLikeness? {
+        guard let artwork else { return nil }
+        return try? await session.read { store in
+            try store.artworkFileURL(hash: artwork.hash).flatMap { CoverLikeness(try Data(contentsOf: $0, options: .mappedIfSafe)) }
+        }
     }
 
     func metadata(_ track: EnrichmentTrack) async throws -> Outcome {
@@ -120,10 +140,22 @@ struct StoreEnrichmentLookups {
         else { return .unneeded }
         let data: Data
         if isAlbum {
-            switch await MetadataEnrichmentWorker.fetchAlbumArtwork(album: entity.name, artist: entity.artist, qqMusicCoverService: services.qqMusicCoverService) {
+            // An album without its own cover shows a song's.
+            var shown = entity.artwork
+            if shown == nil {
+                let songs = try await session.read { store in try entity.trackIDs.prefix(20).compactMap { try store.enrichmentTrack($0) } }
+                shown = songs.lazy.compactMap(\.artwork).first
+                if shown == nil, let first = songs.first {
+                    guard let song = try await settled(first) else { return .failed("音乐服务器暂时无法连接") }
+                    shown = song.artwork
+                }
+            }
+            let current = await Self.likeness(shown, in: session)
+            if shown != nil, current == nil { return .unneeded }
+            switch await MetadataEnrichmentWorker.fetchAlbumArtwork(album: entity.name, artist: entity.artist, current: current, qqMusicCoverService: services.qqMusicCoverService) {
             case .completed(let found): data = found
-            case .noResults: return entity.artwork == nil ? .nothingFound : .unneeded
-            case .failed(let message): return entity.artwork == nil ? .failed(message) : .unneeded
+            case .noResults: return shown == nil ? .nothingFound : .unneeded
+            case .failed(let message): return shown == nil ? .failed(message) : .unneeded
             }
         } else {
             switch await MetadataEnrichmentWorker.fetchArtistArtwork(

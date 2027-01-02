@@ -545,6 +545,20 @@ public final class StoreServerService {
     }
 
     /// `nil`: the server has no picture under this ID.
+    /// Waits for the server's cover of a song that has none. `false`: it
+    /// cannot be fetched now, and the song is not to get another meanwhile.
+    func settleCover(of track: String) async throws -> Bool {
+        guard !isStopped, let session else { return false }
+        for item in try await session.read({ try $0.serverItems(of: track) }) where item.artworkID != nil {
+            fetchCovers(from: item.serverID)
+            await covering[item.serverID]?.value
+            try Task.checkCancellation()
+            let wanted = try await session.read { try $0.missingServerArtwork(item.serverID).first { $0.trackIDs.contains(track) } }
+            if let wanted, !missingCovers.contains(item.serverID + "/" + wanted.id) { return false }
+        }
+        return true
+    }
+
     private nonisolated static func cover(_ id: String, from source: RemoteSourceRegistry.Source) async throws -> Data? {
         let size = coverSize
         let request = try await source.plugin.run(.artwork, with: \.artwork) { try await $0.artwork(id, size: size) }

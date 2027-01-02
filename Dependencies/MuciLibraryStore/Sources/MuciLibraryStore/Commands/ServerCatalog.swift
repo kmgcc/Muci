@@ -306,16 +306,20 @@ extension LibraryStore {
 
     // MARK: Covers and lyrics
 
-    /// Covers the server has for songs without one, a whole album under one
-    /// of them. Songs of no known album each have their own. Songs whose cover the user took away are left out.
+    /// Covers the server has for songs without one, a whole album under that
+    /// of its first song, the same on every Mac. Songs of no known album each have their own. Songs whose cover the user took away are left out.
     public func missingServerArtwork(_ server: String) throws -> [ServerArtwork] {
         try pool.read { db in
             var order: [String] = [], found: [String: ServerArtwork] = [:]
             for row in try Row.fetchAll(db, sql: """
-                SELECT t.id, t.album_id, t.album_title, ml.remote_artwork_id FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
-                WHERE ml.server_id = ? AND ml.remote_artwork_id IS NOT NULL AND ml.availability = 'available'
-                  AND NOT EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'track' AND owner_id = t.id AND role = 'artwork')
-                ORDER BY t.album_id, t.disc_number, t.track_number, t.id
+                WITH song AS (
+                  SELECT t.id, t.album_id, t.album_title, ml.remote_artwork_id, t.disc_number, t.track_number, ml.remote_item_id,
+                    NOT EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'track' AND owner_id = t.id AND role = 'artwork') AS is_missing
+                  FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
+                  WHERE ml.server_id = ? AND ml.remote_artwork_id IS NOT NULL AND ml.availability = 'available'
+                )
+                SELECT * FROM song WHERE is_missing OR album_id IN (SELECT album_id FROM song WHERE is_missing)
+                ORDER BY album_id, disc_number, track_number, remote_item_id
                 """, arguments: [server]) {
                 let artwork: String = row["remote_artwork_id"], isKnown = LibraryText.canonicalAlbumTitle(row["album_title"]) != LibraryText.unknownAlbum
                 let key = (isKnown ? row["album_id"] as String? : nil) ?? "\u{0}" + artwork
@@ -323,9 +327,9 @@ extension LibraryStore {
                     order.append(key)
                     found[key] = ServerArtwork(id: artwork, trackIDs: [])
                 }
-                found[key]?.trackIDs.append(row["id"])
+                if row["is_missing"] { found[key]?.trackIDs.append(row["id"]) }
             }
-            return order.compactMap { found[$0] }
+            return order.compactMap { found[$0] }.filter { !$0.trackIDs.isEmpty }
         }
     }
 

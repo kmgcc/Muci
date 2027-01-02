@@ -61,6 +61,7 @@ nonisolated enum ImportEnrichmentWorker {
         artist: String,
         album: String,
         duration: Double? = nil,
+        current: CoverLikeness? = nil,
         qqMusicCoverService: QQMusicCoverService
     ) async -> ImportCoverLookupOutcome {
         guard !Task.isCancelled else { return .failed("已取消") }
@@ -85,6 +86,7 @@ nonisolated enum ImportEnrichmentWorker {
                     artist: normalizedArtist,
                     album: normalizedAlbum,
                     duration: duration,
+                    current: current,
                     qqMusic: qqMusicCoverService
                 )
             }
@@ -307,6 +309,7 @@ nonisolated enum MetadataEnrichmentWorker {
     static func fetchAlbumArtwork(
         album: String,
         artist: String,
+        current: CoverLikeness? = nil,
         qqMusicCoverService: QQMusicCoverService
     ) async -> ImportAlbumArtworkOutcome {
         guard !Task.isCancelled else { return .failed("已取消") }
@@ -319,6 +322,7 @@ nonisolated enum MetadataEnrichmentWorker {
             artist: artist,
             album: album,
             duration: nil,
+            current: current,
             qqMusicCoverService: qqMusicCoverService
         )
         switch outcome {

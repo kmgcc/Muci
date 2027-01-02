@@ -337,12 +337,17 @@ public final class StoreLibraryCompletion {
         }
     }
 
-    /// Songs of one album and artist share their lookup.
+    /// Songs of one album and artist share their lookup, as long as they
+    /// have the same cover now or none.
     private func cover(_ track: EnrichmentTrack) async throws -> StoreEnrichmentLookups.Outcome {
+        guard let track = try await lookups.settled(track) else { return .failed("音乐服务器暂时无法连接") }
         guard !LibraryNormalization.isUnknownAlbum(track.album) else { return try await lookups.cover(track) }
         let album = LibraryNormalization.normalizeArtist(track.artist) + "\u{1F}" + LibraryNormalization.normalizedAlbumKey(album: track.album)
+            + "\u{1F}" + (track.artwork?.hash ?? "")
+        // A song that has some cover lacks nothing.
+        let nothing: StoreEnrichmentLookups.Outcome = track.artwork == nil ? .nothingFound : .unneeded
         if let known = pass.covers.first(where: { $0.album == album }) {
-            guard let cover = known.cover else { return .nothingFound }
+            guard let cover = known.cover else { return nothing }
             return try await lookups.cover(track, found: cover)
         }
         let found: Data?
@@ -353,7 +358,7 @@ public final class StoreLibraryCompletion {
         }
         pass.covers.append((album, found))
         if pass.covers.count > Self.keptCovers { pass.covers.removeFirst() }
-        guard let found else { return .nothingFound }
+        guard let found else { return nothing }
         return try await lookups.cover(track, found: found)
     }
 

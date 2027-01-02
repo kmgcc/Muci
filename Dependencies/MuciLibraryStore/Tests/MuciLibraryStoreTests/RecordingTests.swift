@@ -222,6 +222,7 @@ import Testing
         let hash = try store.storeArtwork(data: Data([0xFF, 0xD8, 1]), ext: "jpg")
         try await store.setArtwork(.track(one), hash: nil, source: .user(at: 1))
         #expect(try store.missingServerArtwork("NAS").first?.trackIDs == [two], "a cover the user removed stays away")
+        #expect(try store.missingServerArtwork("NAS").first?.id == "c1", "the first song's, whichever lacks one")
         try await store.fillServerArtwork([one, two], hash: hash, server: "NAS")
         #expect(try store.trackRows([one, two]).map(\.hasArtwork) == [false, true])
         #expect(try store.missingServerArtwork("NAS").isEmpty)

@@ -101,8 +101,11 @@ public final class StoreArtworkRenovation {
             }
             currentTitle = track.title
             let qqMusic = services.qqMusicCoverService
-            let found = try await AutomaticCoverLookup.search(title: track.title, artist: track.artist, album: track.album,
-                                                              duration: Double(track.durationMs) / 1000, qqMusic: qqMusic)
+            // Nothing takes the place of a cover that cannot be compared.
+            let current = await StoreEnrichmentLookups.likeness(artwork, in: session)
+            let found = current == nil ? nil : try await AutomaticCoverLookup.search(
+                title: track.title, artist: track.artist, album: track.album,
+                duration: Double(track.durationMs) / 1000, current: current, qqMusic: qqMusic)
             try await context.checkpoint()
             var isUpdated = false
             if let data = found.flatMap({ ArtworkDataNormalizer.originalData(from: $0.imageData) }) {
