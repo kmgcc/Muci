@@ -107,6 +107,8 @@ public nonisolated enum BackgroundWorkDomain: String, CaseIterable, Sendable {
     case sourceSync
     /// Songs of music servers the library keeps as files.
     case songDownloads
+    /// Exchanging what was edited and found with the listener's other devices.
+    case deviceSync
     /// Writing tags into audio files, and other file work the listener asked for.
     case fileWork
 
@@ -117,7 +119,7 @@ public nonisolated enum BackgroundWorkDomain: String, CaseIterable, Sendable {
         case .artworkColors, .playbackArtwork, .homeArtwork, .listArtwork, .missingArtwork,
              .pageThumbnails: true
         case .loudness, .cacheMaintenance, .lyricsIndex, .libraryMaintenance, .libraryBackup, .appUpdate,
-             .importEnrichment, .metadataCompletion, .motionAlignment, .audioProperties, .artworkRenovation, .sourceSync, .songDownloads, .fileWork, .nextSongLyrics: false
+             .importEnrichment, .metadataCompletion, .motionAlignment, .audioProperties, .artworkRenovation, .sourceSync, .songDownloads, .deviceSync, .fileWork, .nextSongLyrics: false
         }
     }
 
@@ -125,10 +127,11 @@ public nonisolated enum BackgroundWorkDomain: String, CaseIterable, Sendable {
     /// idle time" switch does not stop its upcoming work. Volume
     /// normalization measures the current and next songs regardless, an App
     /// update or a library backup that waited a day is not held back by the
-    /// switch, the library keeps following its folders, and songs asked for
-    /// are downloaded.
+    /// switch, the library keeps following its folders, songs asked for are
+    /// downloaded, and devices stay in step.
     nonisolated var survivesPreparationSwitch: Bool {
         self == .loudness || self == .appUpdate || self == .sourceSync || self == .libraryBackup || self == .songDownloads
+            || self == .deviceSync
     }
 
     /// Single tasks whose last completion the Background Tasks page reports
@@ -351,7 +354,7 @@ public final class BackgroundTaskHandle {
     }
 
     /// Waits for the task to end.
-    func value() async -> BackgroundWorkOutcome {
+    public func value() async -> BackgroundWorkOutcome {
         if let outcome { return outcome }
         return await withCheckedContinuation { continuations.append($0) }
     }

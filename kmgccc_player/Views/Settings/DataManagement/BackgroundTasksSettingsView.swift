@@ -139,6 +139,7 @@ struct BackgroundTasksSettingsView: View {
             ))
         }
         if let downloads = songDownloadsCard { result.append(downloads) }
+        result.append(contentsOf: deviceSyncCards)
         if let update = appUpdateCard { result.append(update) }
         result.append(maintenanceCard)
         if let sources = sourceSyncCard { result.append(sources) }
@@ -395,6 +396,23 @@ struct BackgroundTasksSettingsView: View {
             id: "song-downloads", title: "网络歌曲下载", systemImage: "arrow.down.circle",
             status: waiting > 0 ? "\(done)，剩余 \(waiting.formatted()) 首" : done, note: note, controlledDomains: nil
         )
+    }
+
+    private var deviceSyncCards: [BackgroundTaskCard] {
+        let states = appSession.storeSession?.deviceSync?.states.filter(\.value.hasBegun) ?? [:]
+        return states.sorted { $0.key < $1.key }.map { server, state in
+            let status = if state.isSyncing { "正在同步" } else if state.filesLeft > 0 {
+                "剩余 \(state.filesLeft.formatted()) 个歌词或封面，等待空闲时上传"
+            } else if state.syncedAt != nil { "已同步" } else { "等待同步" }
+            let waitsForIdle = state.filesLeft > 0
+            return BackgroundTaskCard(
+                id: "muci-sync.\(server)", title: states.count > 1 ? "Muci Sync（\(state.name ?? state.address.host() ?? "")）" : "Muci Sync",
+                systemImage: "arrow.triangle.2.circlepath", status: status,
+                note: state.message ?? waitNote(.deviceSync, resources: [.network], priority: waitsForIdle ? .idleBatch : .upcoming,
+                                                hasWork: !scheduler.activity(of: .deviceSync).isIdle),
+                controlledDomains: nil
+            )
+        }
     }
 
     private var appUpdateCard: BackgroundTaskCard? {

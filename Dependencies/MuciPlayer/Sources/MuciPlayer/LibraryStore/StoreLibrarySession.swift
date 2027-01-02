@@ -152,7 +152,7 @@ public final class StoreLibrarySession {
         self.downloads = downloads
         downloads.onFailure = { [weak uiState] in uiState?.noteFailedDownload($0) }
         downloads.onArrival = { [weak uiState] in uiState?.noteFinishedDownloads($0) }
-        let deviceSync = StoreDeviceSyncService(session: self, servers: servers)
+        let deviceSync = StoreDeviceSyncService(session: self, servers: servers, owner: owner, scheduler: scheduler)
         self.deviceSync = deviceSync
         servers.onAnswer = { [weak downloads, weak deviceSync] in
             downloads?.wake()

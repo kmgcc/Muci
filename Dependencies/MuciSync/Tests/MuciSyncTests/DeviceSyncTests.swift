@@ -126,6 +126,40 @@ func online(_ provider: String = "qq", at time: Int64 = 1000) -> ValueSource { .
         return result
     }
 
+    /// What is small goes at once, a pile of files bit by bit.
+    @Test func aRoundSendsOnlySoManyFiles() async throws {
+        let macs = try await macs(), (a, b) = (macs[0], macs[1])
+        for item in 1...4 { try await a.store.setLyrics(a.track(item), format: .lrc, text: "words \(item)", source: .user(at: 1000)) }
+        try await a.setTitle(4, "Renamed")
+        func round() async throws -> DeviceSyncRound.Report {
+            try await DeviceSyncRound("S", in: a.store, with: a.service, fileLimit: 3) { _ in false }.run()
+        }
+        let first = try await round()
+        #expect(first.filesLeft == 1 && !first.isIncomplete)
+        try await b.sync()
+        #expect(try b.title(4) == "Renamed")
+        #expect(try (1...4).filter { try b.lyrics($0) != nil }.count == 3)
+        #expect(try a.store.hasDeviceSyncChanges("S"))
+
+        #expect(try await round().filesLeft == 0)
+        try await b.sync()
+        #expect(try (1...4).allSatisfy { try b.lyrics($0) == "words \($0)" })
+        let last = try await round()
+        #expect(last.sent == 0 && last.filesLeft == 0)
+    }
+
+    /// Stopped while it waits, it goes on from there another time.
+    @Test func aRoundThatWaitsCanBeStopped() async throws {
+        let macs = try await macs(), (a, b) = (macs[0], macs[1])
+        try await a.setTitle(1, "Renamed")
+        await #expect(throws: CancellationError.self) {
+            _ = try await DeviceSyncRound("S", in: a.store, with: a.service, pause: { throw CancellationError() }) { _ in false }.run()
+        }
+        try await a.sync()
+        try await b.sync()
+        #expect(try b.title(1) == "Renamed")
+    }
+
     @Test func changesMadeApartComeTogether() async throws {
         let macs = try await macs(), (a, b) = (macs[0], macs[1])
         try await a.setTitle(1, "新歌名")

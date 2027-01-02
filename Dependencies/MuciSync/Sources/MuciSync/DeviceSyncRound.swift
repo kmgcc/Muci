@@ -16,6 +16,8 @@ public struct DeviceSyncRound: Sendable {
         public var unneeded = 0
         /// Something has to be tried another time.
         public var isIncomplete = false
+        /// Lyrics, covers and the like beyond what the round may send.
+        public var filesLeft = 0
         /// Nothing moved, and nothing is left to do.
         public var isEmpty: Bool { self == Report() }
     }
@@ -35,22 +37,29 @@ public struct DeviceSyncRound: Sendable {
     private let service: any DeviceSyncService
     private let question: Question
     private let progress: @Sendable (Report) -> Void
+    private let fileLimit: Int
+    private let pause: @Sendable () async throws -> Void
 
-    /// `progress`: how far it has come, now and then.
+    /// `progress`: how far it has come, now and then. `fileLimit`: how many
+    /// values with a file it sends, the others stay for another round.
+    /// `pause`: returns when the round may go on.
     public init(_ id: String, in store: LibraryStore, with service: any DeviceSyncService, progress: @escaping @Sendable (Report) -> Void = { _ in },
+                fileLimit: Int = .max, pause: @escaping @Sendable () async throws -> Void = { try Task.checkCancellation() },
                 question: @escaping Question) {
         self.id = id
         self.store = store
         self.service = service
         self.question = question
         self.progress = progress
+        self.fileLimit = fileLimit
+        self.pause = pause
     }
 
     public func run() async throws -> Report {
         var report = Report()
         report.received = try await read()
         progress(report)
-        var epoch = ""
+        var epoch = "", files = fileLimit
         for attempt in 1...Self.attempts {
             guard let sync = try await sync() else { return report }
             epoch = sync.epoch
@@ -58,7 +67,7 @@ public struct DeviceSyncRound: Sendable {
                 try await store.compareAllForDeviceSync(id)
             }
             report.isIncomplete = try await !takeIn()
-            guard try await send(epoch: epoch, &report) else { break }
+            guard try await send(epoch: epoch, files: &files, &report) else { break }
             if attempt == Self.attempts { report.isIncomplete = true }
         }
         try await store.noteDeviceSynced(id)
@@ -85,7 +94,7 @@ public struct DeviceSyncRound: Sendable {
         do {
             while true {
                 let page = try await service.changes(after: position, epoch: sync.epoch, full: false)
-                try Task.checkCancellation()
+                try await pause()
                 try await store.receiveDeviceSync(id, page.records, position: page.next)
                 count += page.records.count
                 position = page.next
@@ -102,7 +111,7 @@ public struct DeviceSyncRound: Sendable {
         var position: Int64 = 0, epoch: String?, keys: Set<DeviceSyncKey> = []
         while true {
             let page = try await service.changes(after: position, epoch: epoch, full: true)
-            try Task.checkCancellation()
+            try await pause()
             if epoch == nil, page.epoch != sync.epoch { try await store.forgetDeviceSyncRecords(id) }
             epoch = page.epoch
             try await store.receiveDeviceSync(id, page.records, position: nil)
@@ -133,7 +142,7 @@ public struct DeviceSyncRound: Sendable {
                     return try await store.reading { try $0.keepDeviceSyncFile(file, at: place) } ? (file.hash, nil) : nil
                 } catch DeviceSyncProblem.notFound { return nil }
             }
-            try Task.checkCancellation()
+            try await pause()
             if found.contains(where: { $0 == nil }) { isComplete = false }
             var lyrics: [String: String] = [:]
             for case let (hash, text?)? in found { lyrics[hash] = text }
@@ -147,22 +156,30 @@ public struct DeviceSyncRound: Sendable {
 
     /// Returns whether another device was faster with something, which is
     /// to be taken in first.
-    private func send(epoch: String, _ report: inout Report) async throws -> Bool {
+    private func send(epoch: String, files: inout Int, _ report: inout Report) async throws -> Bool {
         var after: DeviceSyncEntityKey?, hasConflicts = false, asks = true
+        report.filesLeft = 0
         repeat {
+            try await pause()
             let page = try await store.reading { [id, after] in try $0.deviceSyncDepartures(id, after: after) }
             let changes = page.entities.flatMap(\.changes)
             var outcomes = [DeviceSyncOutcome?](repeating: nil, count: changes.count)
+            var later: Set<Int> = []
+            for index in changes.indices where changes[index].value?.hash != nil {
+                if files > 0 { files -= 1 } else { later.insert(index) }
+            }
+            report.filesLeft += later.count
             // What the server has itself is not sent.
-            let questions = asks ? changes.indices.filter { changes[$0].question != nil } : []
+            let questions = asks ? changes.indices.filter { changes[$0].question != nil && !later.contains($0) } : []
             let answers = try await inParallel(questions) { index in try await (index, question(changes[index].question!)) }
             if answers.contains(where: { $0.1 == nil }) { asks = false }
-            var sending = changes.indices.filter { changes[$0].question == nil }
+            var sending = changes.indices.filter { changes[$0].question == nil && !later.contains($0) }
             for (index, hasOwn) in answers {
                 if hasOwn == true { outcomes[index] = .unneeded }
                 if hasOwn == false { sending.append(index) }
             }
             while !sending.isEmpty {
+                try await pause()
                 var size = 0
                 let part = sending.prefix(Self.changesAtOnce).prefix {
                     defer { size += changes[$0].size }
@@ -178,7 +195,7 @@ public struct DeviceSyncRound: Sendable {
             }
             if !settled.isEmpty { try await store.settleDeviceSync(id, settled) }
             defer { progress(report) }
-            for outcome in outcomes {
+            for (index, outcome) in outcomes.enumerated() where !later.contains(index) {
                 switch outcome {
                 case .stored: report.sent += 1
                 case .unneeded: report.unneeded += 1

@@ -9,6 +9,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import MuciBackgroundWork
 import MuciFoundation
 import MuciLibraryStore
 import MuciSync
@@ -27,6 +28,8 @@ public final class StoreDeviceSyncService {
         /// Of the round under way.
         public var received = 0
         public var sent = 0
+        /// Lyrics, covers and the like that wait for a quiet moment.
+        public var filesLeft = 0
         var problem: DeviceSyncProblem?
         public var syncedAt: Date?
 
@@ -48,8 +51,10 @@ public final class StoreDeviceSyncService {
     /// What this device was given by each Muci Sync, by the sync's ID.
     @ObservationIgnored private let tokens: ServerPasswords
     @ObservationIgnored private var running: [String: Task<Void, Never>] = [:]
-    /// Asked for while a round was under way.
-    @ObservationIgnored private var again: Set<String> = []
+    /// How urgent the next round is, by the server's ID.
+    @ObservationIgnored private var wanted: [String: BackgroundWorkPriority] = [:]
+    @ObservationIgnored private let owner: BackgroundWorkOwner
+    @ObservationIgnored private weak var scheduler: BackgroundWorkScheduler?
     /// Where each was reached last, by the server's ID.
     @ObservationIgnored private var reached: [String: URL] = [:]
     @ObservationIgnored private var following: [Task<Void, Never>] = []
@@ -57,12 +62,18 @@ public final class StoreDeviceSyncService {
     @ObservationIgnored private var appObserver: (any NSObjectProtocol)?
     /// Back at the Mac, news are fetched if the last ones are this old.
     private static let returnInterval: TimeInterval = 60
+    /// A round nobody waits for sends no more than this; the rest goes when
+    /// the Mac is idle, or bit by bit.
+    private static let filesAtOnce = 20
     private static let day: Int64 = 24 * 3600 * 1000
 
-    init(session: StoreLibrarySession, servers: StoreServerService, passwords: ServerPasswords = ServerPasswords(),
+    init(session: StoreLibrarySession, servers: StoreServerService, owner: BackgroundWorkOwner, scheduler: BackgroundWorkScheduler,
+         passwords: ServerPasswords = ServerPasswords(),
          tokens: ServerPasswords = ServerPasswords(service: "\(Bundle.main.bundleIdentifier ?? "kmgccc.player").device-sync")) {
         self.session = session
         self.servers = servers
+        self.owner = owner
+        self.scheduler = scheduler
         self.passwords = passwords
         self.tokens = tokens
     }
@@ -70,21 +81,21 @@ public final class StoreDeviceSyncService {
     func start() async {
         for sync in await known() {
             states[sync.serverID] = State(address: sync.url, name: await place(of: sync)?.name, hasBegun: sync.startedAt != nil, syncedAt: sync.syncedAt.map { Date(timeIntervalSince1970: Double($0) / 1000) })
-            syncNow(sync.serverID)
+            request(sync.serverID, .upcoming)
         }
         followChanges()
         guard !isStopped else { return }
         appObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                for (server, state) in self.states where state.syncedAt.map({ -$0.timeIntervalSinceNow > Self.returnInterval }) ?? true { self.syncNow(server) }
+                for (server, state) in self.states where state.syncedAt.map({ -$0.timeIntervalSinceNow > Self.returnInterval }) ?? true { self.request(server, .upcoming) }
             }
         }
     }
 
     func stop() async {
         isStopped = true
-        again = []
+        wanted = [:]
         if let appObserver { NotificationCenter.default.removeObserver(appObserver) }
         appObserver = nil
         let tasks = following + Array(running.values)
@@ -116,18 +127,18 @@ public final class StoreDeviceSyncService {
         following.append(Task { [weak self] in
             while (try? await Task.sleep(for: Self.interval)) != nil {
                 guard let self else { return }
-                self.states.keys.forEach { self.syncNow($0) }
+                self.states.keys.forEach { self.request($0, .upcoming) }
             }
         })
     }
 
     private func sendChanges() async {
-        for sync in await known() where (try? await session?.read { try $0.hasDeviceSyncChanges(sync.id) }) == true { syncNow(sync.serverID) }
+        for sync in await known() where (try? await session?.read { try $0.hasDeviceSyncChanges(sync.id) }) == true { request(sync.serverID, .upcoming) }
     }
 
     /// A music server answers again, and so may what runs beside it.
     func wake() {
-        for (server, state) in states where [.unreachable, .offline, .serverUnreachable].contains(state.problem) { syncNow(server) }
+        for (server, state) in states where [.unreachable, .offline, .serverUnreachable].contains(state.problem) { request(server, .upcoming) }
     }
 
     // MARK: Connecting
@@ -257,35 +268,57 @@ public final class StoreDeviceSyncService {
 
     // MARK: Syncing
 
-    public func syncNow(_ server: String) {
+    /// The listener waits for it: at once, and all of it.
+    public func syncNow(_ server: String) { request(server, .userRequested) }
+
+    /// One round at a time, when the scheduler has room for it.
+    private func request(_ server: String, _ priority: BackgroundWorkPriority) {
         guard !isStopped, states[server]?.hasBegun == true else { return }
-        guard running[server] == nil else {
-            again.insert(server)
-            return
+        wanted[server] = min(wanted[server] ?? priority, priority)
+        if running[server] == nil { submit(server) } else { scheduler?.promote(taskKey: taskKey(server), to: priority) }
+    }
+
+    private func taskKey(_ server: String) -> String { "\(BackgroundWorkDomain.deviceSync.rawValue)|\(owner)|\(server)" }
+
+    private func submit(_ server: String) {
+        guard let scheduler, let priority = wanted[server] else { return }
+        let handle = scheduler.submit(key: taskKey(server), owner: owner, domain: .deviceSync, priority: priority, resources: .network) { [weak self] context in
+            await self?.run(server, context) ?? .cancelled
         }
-        states[server]?.isSyncing = true
-        states[server]?.received = 0
-        states[server]?.sent = 0
-        running[server] = Task(priority: .utility) { [weak self] in
-            var problem: DeviceSyncProblem?, isDone = false
-            do {
-                try await self?.round(server)
-                isDone = true
-            } catch is CancellationError {
-            } catch {
-                problem = LibraryStoreError.isOutOfSpace(error) ? .noSpaceHere : error as? DeviceSyncProblem ?? .failed(String(describing: error))
-                Log.warning("[DeviceSync] not synced: \(error)", category: .library)
-            }
+        running[server] = Task { [weak self] in
+            let outcome = await withTaskCancellationHandler { await handle.value() } onCancel: { Task { @MainActor in handle.cancel() } }
             guard let self else { return }
             self.running[server] = nil
-            self.states[server]?.isSyncing = false
-            if isDone { self.states[server]?.syncedAt = .now }
-            if !Task.isCancelled { self.states[server]?.problem = problem }
-            if self.again.remove(server) != nil, problem == nil { self.syncNow(server) }
+            // Asked for meanwhile. After a failure the next occasion will do.
+            if outcome == .completed, !self.isStopped { self.submit(server) } else { self.wanted[server] = nil }
         }
     }
 
-    private func round(_ server: String) async throws {
+    private func run(_ server: String, _ context: BackgroundWorkContext) async -> BackgroundWorkOutcome {
+        let priority = wanted.removeValue(forKey: server) ?? .upcoming
+        states[server]?.isSyncing = true
+        states[server]?.received = 0
+        states[server]?.sent = 0
+        defer { states[server]?.isSyncing = false }
+        do {
+            let left = try await round(server, context, fileLimit: priority == .upcoming ? Self.filesAtOnce : .max)
+            states[server]?.syncedAt = .now
+            states[server]?.filesLeft = left
+            states[server]?.problem = nil
+            if left > 0 { request(server, .idleBatch) }
+            return .completed
+        } catch is CancellationError {
+            return .cancelled
+        } catch {
+            guard !Task.isCancelled else { return .cancelled }
+            states[server]?.problem = LibraryStoreError.isOutOfSpace(error) ? .noSpaceHere : error as? DeviceSyncProblem ?? .failed(String(describing: error))
+            Log.warning("[DeviceSync] not synced: \(error)", category: .library)
+            return .failed(String(describing: error))
+        }
+    }
+
+    /// Returns how many files are left for another round.
+    private func round(_ server: String, _ context: BackgroundWorkContext, fileLimit: Int) async throws -> Int {
         var looksAgain = false
         let report = try await reach(server) { [servers] store, sync, service in
             looksAgain = sync.comparedAt.map { LibraryStore.nowMs() - $0 > Self.day } ?? false
@@ -295,16 +328,17 @@ public final class StoreDeviceSyncService {
                     self?.states[server]?.received = report.received
                     self?.states[server]?.sent = report.sent
                 }
-            }) { [weak servers] in try await servers?.has($0, on: server) }.run()
+            }, fileLimit: fileLimit, pause: { try await context.checkpoint() }) { [weak servers] in try await servers?.has($0, on: server) }.run()
         }
         if !report.isEmpty {
             Log.info("[DeviceSync] received \(report.received), sent \(report.sent), on the server \(report.unneeded)\(report.isIncomplete ? ", to be continued" : "")", category: .library)
         }
         if looksAgain { await servers?.lookAgainForLyrics(on: server) }
         // Its addresses may be others by now.
-        guard let sync = await known().first(where: { $0.serverID == server }) else { return }
-        if !looksAgain, await place(of: sync) != nil { return }
+        guard let sync = await known().first(where: { $0.serverID == server }) else { return report.filesLeft }
+        if !looksAgain, await place(of: sync) != nil { return report.filesLeft }
         if let info = try? await MuciSyncService.info(reached[server] ?? sync.url) { await keepPlace(of: sync, info) }
+        return report.filesLeft
     }
 
     /// Runs `body` with the service at the first address that answers.
